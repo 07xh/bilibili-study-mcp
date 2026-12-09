@@ -302,4 +302,9 @@ class TestCore(unittest.TestCase):
         with self.assertRaises(StudyError):
             import_bilibili_json('{"body":[{"from":NaN,"to":2,"content":"字幕"}]}')
 
+
+    def test_import_native_json_rejects_surrogate_text(self):
+        with self.assertRaises(StudyError):
+            import_bilibili_json(chr(0xD800))
+
 if __name__=="__main__":unittest.main()
