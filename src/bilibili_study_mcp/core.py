@@ -162,9 +162,16 @@ def normalize_dm_view_url(url, aid, cid):
         fail("unsafe_url", "dm-view 字幕地址格式无效")
 
     binding = "dm_view_metadata_only"
-    expected = rf"/bfs/ai_subtitle/prod/{aid}{cid}[0-9a-fA-F]{{32}}"
-    if host == "aisubtitle.hdslb.com" and re.fullmatch(expected, parts.path):
-        binding = "aid_cid_digest_verified"
+    production_prefix = "/bfs/ai_subtitle/prod/"
+    if host == "aisubtitle.hdslb.com" and parts.path.startswith(production_prefix):
+        object_name = parts.path[len(production_prefix):]
+        production_object = re.fullmatch(r"([0-9]+)([0-9a-fA-F]{32})", object_name)
+        if production_object:
+            if production_object.group(1) != f"{aid}{cid}":
+                fail("subtitle_binding_mismatch", "字幕地址与当前视频分P不匹配")
+            binding = "aid_cid_prefix_digest_shape_verified"
+        elif object_name.startswith(f"{aid}{cid}"):
+            fail("subtitle_binding_unverified", "AI 字幕对象名格式无法验证")
     normalized = urlunsplit(("https", host, parts.path, parts.query, ""))
     return normalized, binding
 
@@ -241,7 +248,7 @@ def choose_track(tracks, language=None, track_id=None):
         else:
             base_rank = 3
         source_rank = 0 if track.source == "bilibili_dm_view" else 1
-        binding_rank = 0 if track.url_binding == "aid_cid_digest_verified" else 1
+        binding_rank = 0 if track.url_binding == "aid_cid_prefix_digest_shape_verified" else 1
         return (base_rank, source_rank, binding_rank, 1 if ai else 0)
     return min(tracks, key=rank)
 

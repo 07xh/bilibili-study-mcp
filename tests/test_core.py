@@ -102,12 +102,24 @@ class TestCore(unittest.TestCase):
             "lan":"ai-zh","subtitle_url":http_url,"ai_status":2,"ai_type":0,
         }],10,20)
         self.assertEqual(tracks[0].url,dm_view_url())
-        self.assertEqual(tracks[0].url_binding,"aid_cid_digest_verified")
+        self.assertEqual(tracks[0].url_binding,"aid_cid_prefix_digest_shape_verified")
         self.assertEqual(tracks[0].source,"bilibili_dm_view")
 
-    def test_dm_view_wrong_video_binding_is_not_verified(self):
-        tracks = normalize_dm_view_tracks([{"lan":"ai-zh","subtitle_url":dm_view_url(11,20)}],10,20)
-        self.assertEqual(tracks[0].url_binding,"dm_view_metadata_only")
+    def test_dm_view_wrong_video_binding_is_rejected(self):
+        with self.assertRaises(StudyError) as error:
+            normalize_dm_view_tracks([{"lan":"ai-zh","subtitle_url":dm_view_url(11,20)}],10,20)
+        self.assertEqual(error.exception.code,"subtitle_binding_mismatch")
+
+    def test_dm_view_wrong_cid_binding_is_rejected(self):
+        with self.assertRaises(StudyError) as error:
+            normalize_dm_view_tracks([{"lan":"ai-zh","subtitle_url":dm_view_url(10,21)}],10,20)
+        self.assertEqual(error.exception.code,"subtitle_binding_mismatch")
+
+    def test_dm_view_unknown_ai_production_object_is_not_verified(self):
+        unknown = dm_view_url().replace("a"*32, "a"*31)
+        with self.assertRaises(StudyError) as error:
+            normalize_dm_view_tracks([{"lan":"ai-zh","subtitle_url":unknown}],10,20)
+        self.assertEqual(error.exception.code,"subtitle_binding_unverified")
 
     def test_default_selection_prefers_verified_dm_view_track(self):
         unverified = normalize_dm_view_tracks([{
@@ -178,7 +190,7 @@ class TestCore(unittest.TestCase):
         self.assertEqual(client.calls[1][1],{"aid":10,"oid":21,"type":1})
         self.assertTrue(client.call_kwargs[1]["anonymous"])
         self.assertEqual(r["tracks"][0]["source"],"bilibili_dm_view")
-        self.assertEqual(r["tracks"][0]["url_binding"],"aid_cid_digest_verified")
+        self.assertEqual(r["tracks"][0]["url_binding"],"aid_cid_prefix_digest_shape_verified")
         self.assertEqual(r["tracks"][0]["ai_status"],2)
         self.assertEqual(r["tracks"][0]["ai_type"],0)
     def test_stop_on_denial(self):

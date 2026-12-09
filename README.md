@@ -4,7 +4,7 @@
 
 ## dm-view 审查进展
 
-已完成一次匿名原生字幕链路验证，样本为一高数视频 P1，读到 1296 段字幕。本分支新增 Python dm-view 主路径：匿名请求、aid/cid/摘要归属校验、来源元数据保留；仅在 dm-view 成功但无轨道时才使用 player/v2。生产 Worker 仍为 v5，尚未部署 dm-view 适配器。归属校验、真实时间戳片段和验证范围见 [定向审查](docs/DM_VIEW_AUDIT.md)。
+已完成一次匿名原生字幕链路验证，样本为一高数视频 P1，读到 1296 段字幕。本分支新增 Python dm-view 主路径：匿名请求、aid/cid 前缀与摘要格式校验、来源元数据保留；仅在 dm-view 成功但无轨道时才使用 player/v2。生产 Worker 仍为 v5，尚未部署 dm-view 适配器。归属校验、真实时间戳片段和验证范围见 [定向审查](docs/DM_VIEW_AUDIT.md)。
 
 ## v0.6.0 新增
 

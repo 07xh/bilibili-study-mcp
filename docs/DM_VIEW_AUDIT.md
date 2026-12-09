@@ -47,11 +47,11 @@
 - 请求参数由已核验的视频元数据提供：`aid`、当前分P的 `cid`（作为 `oid`）和 `type=1`。
 - 请求强制匿名，不发送已配置的 SESSDATA；Referer 固定为当前 BV 视频页。
 - 仅在 dm-view 成功但没有返回轨道时才查询 player/v2。dm-view 遇到访问拒绝或网络错误时直接停止，不切换端点。
-- 对 `aisubtitle.hdslb.com/bfs/ai_subtitle/prod/` 对象名执行完整 `aid + cid + 32位十六进制摘要` 校验；其他允许 CDN 路径仅标记为 `dm_view_metadata_only`。
+- 对 `aisubtitle.hdslb.com/bfs/ai_subtitle/prod/` 对象名执行完整 `aid + cid` 前缀与 32 位十六进制摘要格式校验；已识别为生产 AI 对象但前缀不匹配时拒绝读取，未知路径仅标记为 `dm_view_metadata_only`。该检查验证对象名绑定和摘要格式，不声称重新计算 B 站内部摘要算法。
 - 工具结果保留来源、URL 绑定等级、`ai_status` 和 `ai_type`，不返回带签名的字幕 URL。
 - 默认选轨时优先 dm-view 来源及经过 aid/cid/摘要验证的轨道。
 
-离线回归覆盖匿名请求、Referer、跨视频绑定、未知 CDN 拒绝、HTTP 地址规范化、无字幕时的有限回退，以及访问拒绝时不回退。
+离线回归覆盖匿名请求、Referer、跨视频及错误 CID 绑定拒绝、未知生产对象格式、未知 CDN 拒绝、HTTP 地址规范化、无字幕时的有限回退，以及访问拒绝时不回退。
 
 ## 剩余验收
 
