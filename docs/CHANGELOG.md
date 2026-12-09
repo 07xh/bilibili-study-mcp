@@ -1,0 +1,11 @@
+# Changelog
+
+## 0.2.0
+- Add bounded process-local TTL/LRU caches for video metadata, subtitle track metadata, and parsed subtitle bodies.
+- Preserve successful JSON subtitle tracks when the optional Protobuf path is restricted; expose partial protocol status and errors. Do not attempt alternate access after primary metadata denial.
+- Add bounded WebVTT import and SRT/WebVTT export.
+- Improve language selection, reject zero-duration cues, cap network timeout configuration, and return sanitized internal errors from MCP tools.
+- Add cache statistics tool without exposing cache keys, signed URLs, or credentials.
+
+## 0.1.0
+- Initial independent subtitle MCP prototype with JSON and experimental Protobuf metadata parsing, video pages, transcript pagination, keyword search, notes, SRT import, and safe bounded HTTP access.

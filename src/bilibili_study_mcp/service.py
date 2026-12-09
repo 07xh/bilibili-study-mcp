@@ -1,18 +1,36 @@
-"""Study operations. Access restrictions are never converted to empty tracks."""
+"""Study operations with bounded process-local caching."""
+from copy import deepcopy
 from dataclasses import asdict
+from hashlib import sha256
 import json
 import math
-from .core import (Video, StudyError, fail, parse_video, positive_id, normalize_tracks,
-                   merge_tracks, choose_track, normalize_body, segment_page, search_segments, import_srt)
+
+from .cache import TTLCache
+from .core import (
+    Video, StudyError, fail, parse_video, positive_id, normalize_tracks,
+    merge_tracks, choose_track, normalize_body, segment_page, search_segments,
+    import_srt, import_vtt, format_subtitles,
+)
 from .protobuf import parse_tracks
+
 
 class StudyService:
     def __init__(self, client, *, enable_protobuf=False):
         self.client = client
         self.enable_protobuf = enable_protobuf
+        # Per-instance only: never share authenticated cache entries across users.
+        self._metadata_cache = TTLCache(max_entries=128, ttl_seconds=60)
+        self._track_cache = TTLCache(max_entries=128, ttl_seconds=20)
+        self._body_cache = TTLCache(max_entries=64, ttl_seconds=90)
 
     def _metadata(self, video, page=None):
         bvid, selected = parse_video(video, page)
+        key = (bvid, selected)
+        cached = self._metadata_cache.get(key)
+        if cached is not None:
+            v, pages = cached
+            return v, deepcopy(pages)
+
         data = self.client.api_json("/x/web-interface/view", {"bvid": bvid})
         if data.get("bvid") != bvid:
             fail("upstream_format_error", "视频身份不一致")
@@ -30,81 +48,177 @@ class StudyService:
                 fail("upstream_format_error", "重复 cid")
             seen.add(cid)
             duration = row.get("duration")
-            if type(duration) not in (int,float) or not math.isfinite(duration) or duration <= 0:
+            if type(duration) not in (int, float) or not math.isfinite(duration) or duration <= 0:
                 duration = None
             pages.append({"page": i, "cid": cid, "title": str(row.get("part") or "")[:512], "duration": duration})
         if selected > len(pages):
             fail("page_out_of_range", "分P超出实际范围")
-        p = pages[selected-1]
+        p = pages[selected - 1]
         title = str(data.get("title") or bvid)[:512]
-        return Video(bvid, aid, p["cid"], selected, title, p["duration"]), pages
+        result = (Video(bvid, aid, p["cid"], selected, title, p["duration"]), pages)
+        self._metadata_cache.set(key, result)
+        return result[0], deepcopy(result[1])
 
     def get_video_info(self, video):
-        v,pages = self._metadata(video)
-        return {"status":"ok", **asdict(v), "page_count":len(pages)}
+        v, pages = self._metadata(video)
+        return {"status": "ok", **asdict(v), "page_count": len(pages)}
 
     def get_video_pages(self, video, offset=0, limit=100):
-        v,pages = self._metadata(video)
+        v, pages = self._metadata(video)
         if type(offset) is not int or offset < 0 or type(limit) is not int or not 1 <= limit <= 300:
             fail("invalid_input", "分页参数无效")
-        return {"status":"ok", "bvid":v.bvid, "pages":pages[offset:offset+limit], "total_pages":len(pages),
-                "next_offset":offset+limit if offset+limit<len(pages) else None}
+        return {
+            "status": "ok", "bvid": v.bvid, "pages": pages[offset:offset + limit],
+            "total_pages": len(pages),
+            "next_offset": offset + limit if offset + limit < len(pages) else None,
+        }
 
     def _tracks(self, v):
-        # Explicitly authorized, non-WBI legacy JSON endpoint; no signing or
-        # anti-bot evasion, no retry/fallback on a denial.
-        data = self.client.api_json("/x/player/v2", {"aid":v.aid,"cid":v.cid})
+        cache_key = (v.bvid, v.cid, self.enable_protobuf)
+        cached = self._track_cache.get(cache_key)
+        if cached is not None:
+            return cached
+
+        # A denial on the primary JSON metadata endpoint is terminal. We do not
+        # switch endpoints, sign requests, or retry around platform restrictions.
+        data = self.client.api_json("/x/player/v2", {"aid": v.aid, "cid": v.cid})
         metadata = data.get("subtitle")
-        if not isinstance(metadata, dict) or not isinstance(metadata.get("subtitles"), list):
+        if metadata is None:
+            tracks = []
+        elif isinstance(metadata, dict) and isinstance(metadata.get("subtitles"), list):
+            tracks = normalize_tracks(metadata["subtitles"], "json")
+        else:
             fail("upstream_format_error", "JSON 字幕元数据结构异常")
-        tracks = normalize_tracks(metadata["subtitles"], "json")
+
         protocols = ["json"]
+        protocol_errors = []
         if self.enable_protobuf:
-            raw = self.client.api_binary("/x/v2/subtitle/web/view", {"oid":v.cid,"pid":v.aid,"type":1,
-                "context_ext":json.dumps({"video_type":1},separators=(",",":")),"cur_production_type":0,
-                "preferred_language":"ai-zh","playlist_switch":0})
-            tracks = merge_tracks(tracks, normalize_tracks(parse_tracks(raw), "protobuf"))
             protocols.append("protobuf")
-        return tracks, protocols
+            try:
+                raw = self.client.api_binary("/x/v2/subtitle/web/view", {
+                    "oid": v.cid, "pid": v.aid, "type": 1,
+                    "context_ext": json.dumps({"video_type": 1}, separators=(",", ":")),
+                    "cur_production_type": 0, "preferred_language": "ai-zh",
+                    "playlist_switch": 0,
+                })
+                proto_tracks = normalize_tracks(parse_tracks(raw), "protobuf")
+                tracks = merge_tracks(tracks, proto_tracks)
+            except StudyError as exc:
+                # Preserve successfully obtained JSON tracks, but clearly report
+                # incomplete protocol coverage. If none were obtained, surface
+                # the actual failure instead of misreporting "no subtitles".
+                if not tracks:
+                    raise
+                protocol_errors.append({
+                    "protocol": "protobuf", "status": exc.code,
+                    "message": str(exc),
+                })
 
-    def get_video_subtitle_tracks(self, video, page=None):
-        v,_ = self._metadata(video,page)
-        tracks,protocols = self._tracks(v)
-        return {"status":"ok" if tracks else "no_subtitle", "video":asdict(v), "protocols_checked":protocols,
-                "tracks":[t.public() for t in tracks], "all_supported_protocols_checked": self.enable_protobuf}
-
-    def _transcript(self, video, page, language):
-        v,_ = self._metadata(video,page)
-        tracks,protocols = self._tracks(v)
-        track = choose_track(tracks,language)
-        body,warnings = normalize_body(self.client.subtitle_json(track.url),v.duration)
-        return v,track,body,warnings,protocols
-
-    def get_video_transcript(self,video,page=None,language=None,max_segments=100,offset=0,start_seconds=None,end_seconds=None):
-        v,t,body,warnings,protocols = self._transcript(video,page,language)
-        result = segment_page(body,offset,max_segments,start_seconds,end_seconds)
-        return {"status":"ok", "video":asdict(v), "track":t.public(), "warnings":warnings,"protocols_checked":protocols,**result}
-
-    def search_transcript(self,video,query,page=None,language=None,max_results=20,context=1):
-        v,t,body,warnings,_ = self._transcript(video,page,language)
-        result = search_segments(body,query,context,max_results)
-        for row in result["matches"]:
-            row["timestamp_url"] = f"https://www.bilibili.com/video/{v.bvid}/?p={v.page}&t={int(row['match']['start'])}"
-        return {"status":"ok","video":asdict(v),"track":t.public(),"warnings":warnings,**result}
-
-    def export_video_notes(self,video,page=None,language=None,offset=0,max_segments=100):
-        # A bounded excerpt, not an automatic full copyrighted-video reproduction.
-        result = self.get_video_transcript(video,page,language,max_segments,offset)
-        items=result.pop("segments")
-        result["markdown"]="\n".join(f"- [{s['start']:.3f}–{s['end']:.3f}s] {s['text']}" for s in items)
+        result = (tracks, protocols, protocol_errors, self.enable_protobuf and not protocol_errors)
+        # Never cache partial protocol failures. Empty successful responses get a
+        # short TTL; successful non-empty track metadata gets the normal TTL.
+        if not protocol_errors:
+            self._track_cache.set(cache_key, result, ttl_seconds=10 if not tracks else 20)
         return result
 
-    def import_timestamped_subtitles(self,subtitle_text,query=None,max_segments=100,offset=0):
-        body,warnings=import_srt(subtitle_text)
-        total=len(body)
+    def get_video_subtitle_tracks(self, video, page=None):
+        v, _ = self._metadata(video, page)
+        tracks, protocols, protocol_errors, all_checked = self._tracks(v)
+        status = "partial" if protocol_errors else ("ok" if tracks else "no_subtitle")
+        return {
+            "status": status, "video": asdict(v), "protocols_checked": protocols,
+            "protocol_errors": protocol_errors,
+            "tracks": [t.public() for t in tracks],
+            "all_supported_protocols_checked": all_checked,
+        }
+
+    def _transcript(self, video, page, language):
+        v, _ = self._metadata(video, page)
+        tracks, protocols, protocol_errors, all_checked = self._tracks(v)
+        track = choose_track(tracks, language)
+        # Do not keep a signed subtitle URL in the cache key or in logs.
+        url_digest = sha256(track.url.encode("utf-8")).hexdigest()
+        cache_key = (v.bvid, v.cid, track.id, track.language, url_digest)
+        cached = self._body_cache.get(cache_key)
+        if cached is None:
+            body, warnings = normalize_body(self.client.subtitle_json(track.url), v.duration)
+            self._body_cache.set(cache_key, (body, warnings))
+        else:
+            body, warnings = cached
+        return v, track, body, warnings, protocols, protocol_errors, all_checked
+
+    def get_video_transcript(self, video, page=None, language=None, max_segments=100,
+                             offset=0, start_seconds=None, end_seconds=None):
+        v, track, body, warnings, protocols, errors, all_checked = self._transcript(video, page, language)
+        result = segment_page(body, offset, max_segments, start_seconds, end_seconds)
+        return {
+            "status": "partial" if errors else "ok", "video": asdict(v),
+            "track": track.public(), "warnings": warnings, "protocols_checked": protocols,
+            "protocol_errors": errors, "all_supported_protocols_checked": all_checked,
+            **result,
+        }
+
+    def search_transcript(self, video, query, page=None, language=None, max_results=20, context=1):
+        v, track, body, warnings, protocols, errors, all_checked = self._transcript(video, page, language)
+        result = search_segments(body, query, context, max_results)
+        for row in result["matches"]:
+            row["timestamp_url"] = (
+                f"https://www.bilibili.com/video/{v.bvid}/?p={v.page}&t={int(row['match']['start'])}"
+            )
+        return {
+            "status": "partial" if errors else "ok", "video": asdict(v),
+            "track": track.public(), "warnings": warnings, "protocols_checked": protocols,
+            "protocol_errors": errors, "all_supported_protocols_checked": all_checked,
+            **result,
+        }
+
+    def export_video_notes(self, video, page=None, language=None, offset=0, max_segments=100):
+        result = self.get_video_transcript(video, page, language, max_segments, offset)
+        items = result.pop("segments")
+        result["markdown"] = "\n".join(
+            f"- [{s['start']:.3f}–{s['end']:.3f}s] {s['text']}" for s in items
+        )
+        return result
+
+    def export_video_subtitles(self, video, page=None, language=None, output_format="srt",
+                               offset=0, max_segments=100):
+        v, track, body, warnings, protocols, errors, all_checked = self._transcript(video, page, language)
+        result = segment_page(body, offset, max_segments)
+        selected = body[offset:offset + len(result["segments"])]
+        return {
+            "status": "partial" if errors else "ok", "video": asdict(v),
+            "track": track.public(), "warnings": warnings, "protocols_checked": protocols,
+            "protocol_errors": errors, "all_supported_protocols_checked": all_checked,
+            "format": output_format, "subtitle_text": format_subtitles(selected, output_format),
+            "total_segments": result["total_segments"],
+            "returned_segments": result["returned_segments"],
+            "next_offset": result["next_offset"], "truncated": result["truncated"],
+        }
+
+    def import_timestamped_subtitles(self, subtitle_text, query=None, max_segments=100,
+                                     offset=0, input_format="srt"):
+        if input_format == "srt":
+            body, warnings = import_srt(subtitle_text)
+        elif input_format == "vtt":
+            body, warnings = import_vtt(subtitle_text)
+        else:
+            fail("invalid_input", "导入格式仅支持 srt 或 vtt")
+        total = len(body)
         if query is not None:
-            if not isinstance(query,str) or not 1<=len(query.strip())<=150:
-                fail("invalid_input","关键词无效")
-            body=[s for s in body if query.casefold() in s.text.casefold()]
-        return {"status":"ok","source":"user_supplied_subtitles","segment_count":total,"warnings":warnings,
-                **segment_page(body,offset,max_segments)}
+            if not isinstance(query, str) or not 1 <= len(query.strip()) <= 150:
+                fail("invalid_input", "关键词无效")
+            body = [s for s in body if query.casefold() in s.text.casefold()]
+        return {
+            "status": "ok", "source": "user_supplied_subtitles",
+            "input_format": input_format, "segment_count": total, "warnings": warnings,
+            **segment_page(body, offset, max_segments),
+        }
+
+    def cache_status(self):
+        return {
+            "status": "ok",
+            "scope": "process_local_single_service_instance",
+            "metadata": self._metadata_cache.stats(),
+            "tracks": self._track_cache.stats(),
+            "subtitle_bodies": self._body_cache.stats(),
+        }

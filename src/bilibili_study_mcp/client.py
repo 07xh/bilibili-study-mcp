@@ -2,6 +2,7 @@
 from __future__ import annotations
 import json
 import ssl
+import http.client
 import urllib.error
 import urllib.request
 from urllib.parse import urlsplit, urlencode
@@ -16,7 +17,7 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def checked_url(url, hosts):
-    if not isinstance(url, str) or len(url) > 4096 or any(ord(c) < 32 or ord(c) == 127 for c in url):
+    if not isinstance(url, str) or len(url) > 4096 or any(ord(c) < 32 or ord(c) == 127 or c.isspace() for c in url):
         fail("unsafe_url", "不受支持的请求地址")
     if url.startswith("//"):
         url = "https:" + url
@@ -31,10 +32,12 @@ def checked_url(url, hosts):
 
 class HttpClient:
     def __init__(self, *, sessdata=None, timeout=10):
-        if sessdata and (len(sessdata) > 4096 or any(c in sessdata for c in "\r\n;")):
+        if sessdata and (not isinstance(sessdata, str) or len(sessdata) > 4096 or any(c in sessdata for c in "\r\n;")):
             fail("invalid_config", "授权配置格式无效")
+        if type(timeout) not in (int, float) or not 0.2 <= timeout <= 30:
+            fail("invalid_config", "网络超时必须在0.2至30秒之间")
         self._session = sessdata
-        self._timeout = timeout
+        self._timeout = float(timeout)
         self._opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect(), urllib.request.HTTPSHandler(context=ssl.create_default_context()))
 
     def _read(self, url, *, api=False, binary=False):
@@ -60,8 +63,8 @@ class HttpClient:
             if 300 <= e.code < 400:
                 fail("unsafe_redirect", "上游重定向已拒绝")
             fail("upstream_http_error", f"上游 HTTP {e.code}")
-        except (urllib.error.URLError, TimeoutError, OSError):
-            fail("upstream_unavailable", "上游连接失败或超时")
+        except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException):
+            fail("upstream_unavailable", "上游连接失败、响应不完整或超时")
 
     def _json(self, raw):
         try:

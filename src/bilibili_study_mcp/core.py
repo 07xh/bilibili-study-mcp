@@ -129,8 +129,20 @@ def choose_track(tracks, language=None):
         if not match:
             fail("language_unavailable", "指定语言不存在；请先查看字幕轨道")
         return match[0]
-    priority = ("zh-Hans", "zh-CN", "ai-zh", "zh-Hant", "en", "ai-en")
-    return min(tracks, key=lambda t: priority.index(t.language) if t.language in priority else len(priority))
+    def rank(track):
+        language = track.language
+        ai = language.startswith("ai-")
+        base = language[3:] if ai else language
+        if base in {"zh", "zh-Hans", "zh-CN"}:
+            base_rank = 0
+        elif base == "zh-Hant":
+            base_rank = 1
+        elif base == "en":
+            base_rank = 2
+        else:
+            base_rank = 3
+        return (base_rank, 1 if ai else 0)
+    return min(tracks, key=rank)
 
 
 def normalize_body(payload, duration=None):
@@ -225,3 +237,80 @@ def import_srt(text):
         if len(body) > MAX_SEGMENTS:
             fail("resource_limit", "字幕段数超限")
     return normalize_body({"body": body})
+
+
+_VTT_TIME = re.compile(r"(?:(\d{2,}):)?([0-5]\d):([0-5]\d)\.(\d{3})")
+_VTT_CUE = re.compile(r"^((?:\d{2,}:)?[0-5]\d:[0-5]\d\.\d{3})\s+-->\s+((?:\d{2,}:)?[0-5]\d:[0-5]\d\.\d{3})(?:\s+.*)?$")
+
+def _vtt_seconds(value):
+    match = _VTT_TIME.fullmatch(value)
+    if not match:
+        fail("invalid_input", "WebVTT 时间戳无效")
+    hours = int(match.group(1) or 0)
+    minutes = int(match.group(2))
+    seconds = int(match.group(3))
+    millis = int(match.group(4))
+    return hours * 3600 + minutes * 60 + seconds + millis / 1000
+
+
+def import_vtt(text):
+    """Parse a bounded WebVTT document with optional cue identifiers/settings."""
+    if not isinstance(text, str):
+        fail("invalid_input", "字幕输入必须是文本")
+    try:
+        if len(text.encode("utf-8")) > MAX_BYTES:
+            fail("resource_limit", "字幕输入超限")
+    except UnicodeEncodeError:
+        fail("invalid_input", "字幕文本编码无效")
+    normalized = text.lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "\n")
+    lines = normalized.split("\n")
+    if not lines or not lines[0].startswith("WEBVTT"):
+        fail("invalid_input", "WebVTT 文件缺少 WEBVTT 文件头")
+    try:
+        header_end = next(i for i, line in enumerate(lines) if i > 0 and not line.strip())
+        lines = lines[header_end + 1:]
+    except StopIteration:
+        lines = []
+    blocks = re.split(r"\n[ \t]*\n", "\n".join(lines).strip()) if lines else []
+    body = []
+    for block in blocks:
+        cue = [line.rstrip() for line in block.splitlines()]
+        if not cue or cue[0].startswith(("NOTE", "STYLE", "REGION")):
+            continue
+        timing_index = 0 if "-->" in cue[0] else 1
+        if timing_index >= len(cue):
+            fail("invalid_input", "WebVTT 字幕段缺少时间轴")
+        match = _VTT_CUE.fullmatch(cue[timing_index].strip())
+        if not match or timing_index + 1 >= len(cue):
+            fail("invalid_input", "WebVTT 字幕段格式无效")
+        body.append({"from": _vtt_seconds(match.group(1)), "to": _vtt_seconds(match.group(2)),
+                     "content": "\n".join(cue[timing_index + 1:])})
+        if len(body) > MAX_SEGMENTS:
+            fail("resource_limit", "字幕段数超限")
+    return normalize_body({"body": body})
+
+
+def format_subtitles(segments, output_format="srt"):
+    """Format a bounded list of normalized Segment objects as SRT or WebVTT."""
+    if output_format not in {"srt", "vtt"}:
+        fail("invalid_input", "导出格式仅支持 srt 或 vtt")
+    blocks = []
+    for index, segment in enumerate(segments, 1):
+        def stamp(value):
+            millis = int(round(value * 1000))
+            hours, remainder = divmod(millis, 3_600_000)
+            minutes, remainder = divmod(remainder, 60_000)
+            seconds, milliseconds = divmod(remainder, 1000)
+            separator = "," if output_format == "srt" else "."
+            return f"{hours:02d}:{minutes:02d}:{seconds:02d}{separator}{milliseconds:03d}"
+        timing = f"{stamp(segment.start)} --> {stamp(segment.end)}"
+        if output_format == "srt":
+            blocks.append(f"{index}\n{timing}\n{segment.text}")
+        else:
+            blocks.append(f"{timing}\n{segment.text}")
+    output = "\n\n".join(blocks) + ("\n" if blocks else "")
+    if output_format == "vtt":
+        output = "WEBVTT\n\n" + output
+    if len(output.encode("utf-8")) > 180_000:
+        fail("resource_limit", "字幕导出结果超限，请缩小分页范围")
+    return output

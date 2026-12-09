@@ -14,6 +14,8 @@ def build_server(service):
             return fn(*args,**kwargs)
         except StudyError as e:
             return e.result()
+        except Exception:
+            return {"status": "internal_error", "message": "内部错误；详细异常未对外暴露"}
     @mcp.tool()
     def get_video_info(video:str)->dict:
         """读取可访问的 B站视频基本信息。"""
@@ -39,9 +41,17 @@ def build_server(service):
         """输出分页字幕片段供学习笔记整理，不自动生成全文。"""
         return call(service.export_video_notes,video,page,language,offset,max_segments)
     @mcp.tool()
-    def import_timestamped_subtitles(subtitle_text:str,query:str|None=None,max_segments:int=100,offset:int=0)->dict:
-        """导入用户提供的标准SRT字幕或完整时分秒格式的WebVTT。"""
-        return call(service.import_timestamped_subtitles,subtitle_text,query,max_segments,offset)
+    def export_video_subtitles(video:str,page:int|None=None,language:str|None=None,output_format:str="srt",offset:int=0,max_segments:int=100)->dict:
+        """将有权访问的字幕分页导出为 SRT 或 WebVTT。"""
+        return call(service.export_video_subtitles,video,page,language,output_format,offset,max_segments)
+    @mcp.tool()
+    def import_timestamped_subtitles(subtitle_text:str,query:str|None=None,max_segments:int=100,offset:int=0,input_format:str="srt")->dict:
+        """导入用户提供的 SRT 或 WebVTT 字幕。"""
+        return call(service.import_timestamped_subtitles,subtitle_text,query,max_segments,offset,input_format)
+    @mcp.tool()
+    def get_subtitle_cache_status()->dict:
+        """查看当前进程内缓存统计，不返回视频或账号数据。"""
+        return call(service.cache_status)
     return mcp
 
 
