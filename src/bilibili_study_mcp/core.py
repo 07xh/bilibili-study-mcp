@@ -38,7 +38,7 @@ class Track:
     protocol: str
 
     def public(self):
-        return {"id": self.id, "language": self.language, "label": self.label,
+        return {"id": self.id, "track_id": self.id, "language": self.language, "label": self.label,
                 "kind": "platform_ai" if self.language.startswith("ai-") else "platform_other",
                 "protocol": self.protocol}
 
@@ -136,9 +136,19 @@ def merge_tracks(*groups):
     return list(out.values())
 
 
-def choose_track(tracks, language=None):
+def choose_track(tracks, language=None, track_id=None):
+    if track_id is not None and (not isinstance(track_id, str) or not 1 <= len(track_id.strip()) <= 128):
+        fail("invalid_input", "字幕轨道 ID 必须为 1 至 128 个字符")
     if not tracks:
         fail("no_subtitle", "已成功读取的接口未返回字幕轨道")
+    if track_id is not None:
+        matching = [t for t in tracks if t.id == track_id.strip()
+                    and (language is None or t.language == language)]
+        if not matching:
+            fail("track_unavailable", "指定轨道不存在或语言不匹配")
+        if len(matching) > 1:
+            fail("track_ambiguous", "指定轨道 ID 有多个匹配，请进一步指定语言")
+        return matching[0]
     if language is not None:
         match = [t for t in tracks if t.language == language]
         if not match:
