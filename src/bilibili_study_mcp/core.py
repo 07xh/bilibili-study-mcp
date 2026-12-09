@@ -4,7 +4,7 @@ import json
 import math
 import re
 from dataclasses import dataclass, asdict
-from urllib.parse import urlsplit, parse_qs
+from urllib.parse import urlsplit, urlunsplit, parse_qs
 
 MAX_BYTES = 4 * 1024 * 1024
 MAX_SEGMENTS = 20_000
@@ -36,11 +36,24 @@ class Track:
     label: str
     url: str
     protocol: str
+    source: str = "bilibili_player_v2"
+    url_binding: str = "player_metadata"
+    ai_status: int | None = None
+    ai_type: int | None = None
 
     def public(self):
-        return {"id": self.id, "track_id": self.id, "language": self.language, "label": self.label,
-                "kind": "platform_ai" if self.language.startswith("ai-") else "platform_other",
-                "protocol": self.protocol}
+        result = {
+            "id": self.id, "track_id": self.id, "language": self.language,
+            "label": self.label,
+            "kind": "platform_ai" if self.language.startswith("ai-") else "platform_other",
+            "protocol": self.protocol, "source": self.source,
+            "url_binding": self.url_binding,
+        }
+        if self.ai_status is not None:
+            result["ai_status"] = self.ai_status
+        if self.ai_type is not None:
+            result["ai_type"] = self.ai_type
+        return result
 
 @dataclass(frozen=True)
 class Segment:
@@ -112,6 +125,8 @@ def normalize_tracks(items, protocol):
     if not isinstance(items, list) or len(items) > MAX_TRACKS:
         fail("upstream_format_error", "字幕轨道结构或数量异常")
     tracks = []
+    source = {"json": "bilibili_player_v2", "protobuf": "bilibili_protobuf"}.get(protocol, protocol)
+    binding = {"json": "player_metadata", "protobuf": "protobuf_metadata"}.get(protocol, "metadata_only")
     for item in items:
         if not isinstance(item, dict):
             fail("upstream_format_error", "字幕轨道结构异常")
@@ -120,7 +135,74 @@ def normalize_tracks(items, protocol):
             fail("upstream_format_error", "字幕轨道字段缺失")
         identifier = item.get("id_str") or item.get("id") or lan
         label = item.get("lan_doc") or lan
-        tracks.append(Track(str(identifier)[:128], lan, str(label)[:128], url, protocol))
+        tracks.append(Track(str(identifier)[:128], lan, str(label)[:128], url, protocol, source, binding))
+    return tracks
+
+
+def normalize_dm_view_url(url, aid, cid):
+    """Normalize a dm-view subtitle URL and classify its binding to the requested video."""
+    aid, cid = positive_id(aid), positive_id(cid)
+    if not isinstance(url, str) or not 1 <= len(url) <= 4096:
+        fail("upstream_format_error", "dm-view 字幕地址缺失或异常")
+    if any(ord(char) < 32 or ord(char) == 127 or char.isspace() for char in url) or chr(92) in url:
+        fail("unsafe_url", "dm-view 字幕地址格式无效")
+    if url.startswith("//"):
+        url = "https:" + url
+    try:
+        parts = urlsplit(url)
+        host = (parts.hostname or "").lower()
+        if (
+            parts.scheme not in {"http", "https"}
+            or host not in {"aisubtitle.hdslb.com", "subtitle.bilibili.com"}
+            or parts.username is not None or parts.password is not None
+            or parts.port is not None or parts.fragment
+        ):
+            fail("unsafe_url", "dm-view 字幕地址不在允许的 B站 CDN 范围内")
+    except ValueError:
+        fail("unsafe_url", "dm-view 字幕地址格式无效")
+
+    binding = "dm_view_metadata_only"
+    production_prefix = "/bfs/ai_subtitle/prod/"
+    if host == "aisubtitle.hdslb.com" and parts.path.startswith(production_prefix):
+        object_name = parts.path[len(production_prefix):]
+        expected_prefix = f"{aid}{cid}"
+        if object_name.startswith(expected_prefix):
+            digest = object_name[len(expected_prefix):]
+            if not re.fullmatch(r"[0-9a-fA-F]{32}", digest):
+                fail("subtitle_binding_unverified", "AI 字幕对象名摘要格式无法验证")
+            binding = "aid_cid_prefix_digest_shape_verified"
+        elif re.fullmatch(r"[0-9]+[0-9a-fA-F]{32}", object_name):
+            fail("subtitle_binding_mismatch", "字幕地址与当前视频分P不匹配")
+    normalized = urlunsplit(("https", host, parts.path, parts.query, ""))
+    return normalized, binding
+
+
+def normalize_dm_view_tracks(items, aid, cid):
+    if not isinstance(items, list) or len(items) > MAX_TRACKS:
+        fail("upstream_format_error", "dm-view 字幕轨道结构或数量异常")
+    tracks = []
+    for item in items:
+        if not isinstance(item, dict):
+            fail("upstream_format_error", "dm-view 字幕轨道结构异常")
+        lan = item.get("lan")
+        label = item.get("lan_doc") or lan
+        if not isinstance(lan, str) or not 1 <= len(lan) <= 64:
+            fail("upstream_format_error", "dm-view 字幕语言字段缺失")
+        if not isinstance(label, str):
+            fail("upstream_format_error", "dm-view 字幕名称字段异常")
+        url, binding = normalize_dm_view_url(item.get("subtitle_url"), aid, cid)
+        identifier = item.get("id_str") or item.get("id") or lan
+        if type(identifier) not in (str, int) or not 1 <= len(str(identifier)) <= 96:
+            fail("upstream_format_error", "dm-view 字幕轨道 ID 异常")
+        ai_status, ai_type = item.get("ai_status"), item.get("ai_type")
+        if ai_status is not None and type(ai_status) is not int:
+            fail("upstream_format_error", "dm-view AI 字幕状态字段异常")
+        if ai_type is not None and type(ai_type) is not int:
+            fail("upstream_format_error", "dm-view AI 字幕类型字段异常")
+        tracks.append(Track(
+            "dm-view:" + str(identifier), lan, label[:128], url, "dm_view",
+            "bilibili_dm_view", binding, ai_status, ai_type,
+        ))
     return tracks
 
 
@@ -166,7 +248,9 @@ def choose_track(tracks, language=None, track_id=None):
             base_rank = 2
         else:
             base_rank = 3
-        return (base_rank, 1 if ai else 0)
+        source_rank = 0 if track.source == "bilibili_dm_view" else 1
+        binding_rank = 0 if track.url_binding == "aid_cid_prefix_digest_shape_verified" else 1
+        return (base_rank, source_rank, binding_rank, 1 if ai else 0)
     return min(tracks, key=rank)
 
 

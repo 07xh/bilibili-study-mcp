@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 from .cache import TTLCache
 from .core import (
     Video, StudyError, fail, parse_video, positive_id, normalize_tracks,
-    merge_tracks, choose_track, normalize_body, segment_page, search_segments,
+    merge_tracks, choose_track, normalize_dm_view_tracks, normalize_body, segment_page, search_segments,
     import_srt, import_vtt, import_bilibili_json, format_subtitles,
 )
 from .protobuf import parse_tracks
@@ -83,19 +83,36 @@ class StudyService:
         if cached is not None:
             return cached
 
-        # A denial on the primary JSON metadata endpoint is terminal. We do not
-        # switch endpoints, sign requests, or retry around platform restrictions.
-        data = self.client.api_json("/x/player/v2", {"aid": v.aid, "cid": v.cid})
-        metadata = data.get("subtitle")
+        # dm-view is the primary native-subtitle source. It is deliberately
+        # anonymous; a restricted response is terminal and never triggers a
+        # second endpoint attempt.
+        dm_data = self.client.api_json(
+            "/x/v2/dm/view", {"aid": v.aid, "oid": v.cid, "type": 1},
+            anonymous=True, referer=f"https://www.bilibili.com/video/{v.bvid}/",
+        )
+        metadata = dm_data.get("subtitle")
         if metadata is None:
             tracks = []
         elif isinstance(metadata, dict) and isinstance(metadata.get("subtitles"), list):
-            tracks = normalize_tracks(metadata["subtitles"], "json")
+            tracks = normalize_dm_view_tracks(metadata["subtitles"], v.aid, v.cid)
         else:
-            fail("upstream_format_error", "JSON 字幕元数据结构异常")
+            fail("upstream_format_error", "dm-view 字幕元数据结构异常")
 
-        protocols = ["json"]
+        protocols = ["dm_view"]
         protocol_errors = []
+        # The legacy player JSON endpoint is used only when dm-view completed
+        # successfully but returned no tracks. It is not a fallback for denials.
+        if not tracks:
+            protocols.append("json")
+            data = self.client.api_json("/x/player/v2", {"aid": v.aid, "cid": v.cid})
+            metadata = data.get("subtitle")
+            if metadata is None:
+                tracks = []
+            elif isinstance(metadata, dict) and isinstance(metadata.get("subtitles"), list):
+                tracks = normalize_tracks(metadata["subtitles"], "json")
+            else:
+                fail("upstream_format_error", "JSON 字幕元数据结构异常")
+
         if self.enable_protobuf:
             protocols.append("protobuf")
             try:
@@ -108,9 +125,6 @@ class StudyService:
                 proto_tracks = normalize_tracks(parse_tracks(raw), "protobuf")
                 tracks = merge_tracks(tracks, proto_tracks)
             except StudyError as exc:
-                # Preserve successfully obtained JSON tracks, but clearly report
-                # incomplete protocol coverage. If none were obtained, surface
-                # the actual failure instead of misreporting "no subtitles".
                 if not tracks:
                     raise
                 protocol_errors.append({
@@ -119,8 +133,6 @@ class StudyService:
                 })
 
         result = (tracks, protocols, protocol_errors, self.enable_protobuf and not protocol_errors)
-        # Never cache partial protocol failures. Empty successful responses get a
-        # short TTL; successful non-empty track metadata gets the normal TTL.
         if not protocol_errors:
             self._track_cache.set(cache_key, result, ttl_seconds=10 if not tracks else 20)
         return result
