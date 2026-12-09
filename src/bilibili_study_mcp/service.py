@@ -9,7 +9,7 @@ from .cache import TTLCache
 from .core import (
     Video, StudyError, fail, parse_video, positive_id, normalize_tracks,
     merge_tracks, choose_track, normalize_body, segment_page, search_segments,
-    import_srt, import_vtt, format_subtitles,
+    import_srt, import_vtt, import_bilibili_json, format_subtitles,
 )
 from .protobuf import parse_tracks
 
@@ -213,6 +213,19 @@ class StudyService:
         return {
             "status": "ok", "source": "user_supplied_subtitles",
             "input_format": input_format, "segment_count": total, "warnings": warnings,
+            **segment_page(body, offset, max_segments),
+        }
+
+    def import_native_subtitle_json(self, subtitle_json, query=None, max_segments=100, offset=0):
+        body, warnings = import_bilibili_json(subtitle_json)
+        total = len(body)
+        if query is not None:
+            if not isinstance(query, str) or not 1 <= len(query.strip()) <= 150:
+                fail("invalid_input", "关键词无效")
+            body = [segment for segment in body if query.casefold() in segment.text.casefold()]
+        return {
+            "status": "ok", "source": "user_supplied_bilibili_subtitle_json",
+            "segment_count": total, "warnings": warnings,
             **segment_page(body, offset, max_segments),
         }
 

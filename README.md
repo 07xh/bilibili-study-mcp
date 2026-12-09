@@ -1,6 +1,10 @@
-# B站学习助手 · 独立 MCP 原型 v0.2.0
+# B站学习助手 · 独立 MCP 原型 v0.3.0
 
 独立 Python 项目，不覆盖现有私有 Site。仅在平台许可且用户有权访问的情况下读取字幕。当前仍是**离线模拟验证版**，并非已通过真实 B站端到端验收。默认不自动 ASR、不规避访问限制、不收集浏览器 Cookie。
+
+## v0.3.0 新增
+
+- **原生字幕 JSON 导入**：支持用户自行取得并提供的 B站字幕 JSON，解析 `body` 段落、毫秒时间戳和关键词；纯本地处理，不发起网络请求，输入上限 4MiB。
 
 ## v0.2.0 新增
 
@@ -38,7 +42,7 @@ bilibili-study-mcp --transport stdio
 
 默认使用匿名允许访问的接口；如平台明确允许且本人已获授权，服务端可配置自己的 `BILIBILI_SESSDATA`（仅通过受保护的本地环境变量或站点密钥管理，不粘贴到聊天、代码或 GitHub）。`BILIBILI_ENABLE_PROTOBUF=1` 启用实验性新版元数据查询。HTTP 401/403/412/429 或相关业务拒绝状态均不自动重试或切换接口规避限制。JSON 请求目前使用 `/x/player/v2`，WBI 签名未实现。
 
-## MCP 工具（9 项）
+## MCP 工具（10 项）
 
 | 名称 | 能力 |
 |---|---|
@@ -50,6 +54,7 @@ bilibili-study-mcp --transport stdio
 | export_video_notes | 分段 Markdown 学习素材 |
 | export_video_subtitles | 分页导出 SRT / WebVTT |
 | import_timestamped_subtitles | 导入 SRT / WebVTT |
+| import_native_subtitle_json | 导入用户提供的 B站原生字幕 JSON |
 | get_subtitle_cache_status | 进程内缓存计数 |
 
 与旧 Site 同名的工具**不是已验证的原位替换**：返回结构和分页参数可能不同，旧版关键帧、弹幕、评论 3 项未移植。禁止把原有10项工具兼容性标为通过。字幕内容仅用于合法学习场景，不用于未经授权的批量转载。
@@ -58,7 +63,7 @@ bilibili-study-mcp --transport stdio
 
 - 目前真实线上旧站遇 HTTP 412；本独立项目未向真实 B站发起网络请求，未验证登录态、真实字幕轨道或 Protobuf 协议兼容性。
 - MCP SDK 由 CI 安装；真实 stdio 集成测试已验证客户端初始化、9 项工具发现及本地字幕导入。Streamable HTTP 客户端握手仍未验收。
-- 未实现短链接、合集、跨视频索引、持久化缓存、Gemini 集成、自动登录或正式远程鉴权。
+- 未实现短链接、合集、跨视频索引、持久化缓存、Gemini 集成、自动登录或正式远程鉴权。原生 JSON 导入仅处理用户提供的文件，不代表已解决线上 HTTP 412。
 - 完整性检查只能识别时间轴异常，不保证内容语义准确。缓存是单进程单实例设计，不适用于多租户部署；每个账号应使用独立服务实例；缓存键包含账号凭据的单向 SHA-256 命名空间，但切换凭据仍建议重启进程。平台访问被拒绝时，应使用其允许的授权方式或用户自行合法提供的字幕，不尝试绕过。
 
 详见 [开发路线](docs/ROADMAP.md)、[来源说明](docs/SOURCES.md) 和 [测试记录](docs/TEST-RESULTS.md)和[安全边界](docs/SECURITY.md)。

@@ -50,7 +50,7 @@ class HttpClient:
 
     def _read(self, url, *, api=False, binary=False):
         url = checked_url(url, {API} if api else CDN_HOSTS)
-        headers = {"Accept": "application/octet-stream" if binary else "application/json", "User-Agent": "BilibiliStudyMCP/0.2", "Accept-Encoding": "identity"}
+        headers = {"Accept": "application/octet-stream" if binary else "application/json", "User-Agent": "BilibiliStudyMCP/0.3", "Accept-Encoding": "identity"}
         if api and self._session:
             headers["Cookie"] = "SESSDATA=" + self._session
         req = urllib.request.Request(url, headers=headers, method="GET")

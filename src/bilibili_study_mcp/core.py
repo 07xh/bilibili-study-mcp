@@ -314,3 +314,20 @@ def format_subtitles(segments, output_format="srt"):
     if len(output.encode("utf-8")) > 180_000:
         fail("resource_limit", "字幕导出结果超限，请缩小分页范围")
     return output
+
+
+def import_bilibili_json(text):
+    """Parse a user-supplied Bilibili subtitle JSON document; performs no network access."""
+    if not isinstance(text, str):
+        fail("invalid_input", "字幕 JSON 必须以文本提供")
+    try:
+        if len(text.encode("utf-8")) > MAX_BYTES:
+            fail("resource_limit", "字幕 JSON 超过4MiB限制")
+        payload = json.loads(text.lstrip("\ufeff"))
+    except UnicodeEncodeError:
+        fail("invalid_input", "字幕 JSON 文本编码无效")
+    except json.JSONDecodeError:
+        fail("invalid_input", "字幕 JSON 格式无效")
+    except RecursionError:
+        fail("resource_limit", "字幕 JSON 嵌套层级超限")
+    return normalize_body(payload)

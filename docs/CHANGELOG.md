@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.0
+- Add offline import for user-supplied native Bilibili subtitle JSON with size, timestamp and segment validation.
+- Expose native JSON import as a tenth MCP tool and cover it in the stdio client integration test.
+
 ## 0.2.0
 - Add bounded process-local TTL/LRU caches for video metadata, subtitle track metadata, and parsed subtitle bodies.
 - Preserve successful JSON subtitle tracks when the optional Protobuf path is restricted; expose partial protocol status and errors. Do not attempt alternate access after primary metadata denial.

@@ -32,6 +32,7 @@ class TestMCPStdioTransport(unittest.IsolatedAsyncioTestCase):
                     "export_video_notes",
                     "export_video_subtitles",
                     "import_timestamped_subtitles",
+                    "import_native_subtitle_json",
                     "get_subtitle_cache_status",
                 }.issubset(names))
                 imported = await asyncio.wait_for(
@@ -50,6 +51,18 @@ class TestMCPStdioTransport(unittest.IsolatedAsyncioTestCase):
                 )
                 self.assertFalse(imported.isError)
                 self.assertTrue(imported.content)
+                native = await asyncio.wait_for(
+                    session.call_tool(
+                        "import_native_subtitle_json",
+                        {
+                            "subtitle_json": '{"body":[{"from":1.25,"to":2.5,"content":"原生字幕"}]}',
+                            "query": "原生",
+                        },
+                    ),
+                    timeout=15,
+                )
+                self.assertFalse(native.isError)
+                self.assertTrue(native.content)
 
 
 if __name__ == "__main__":

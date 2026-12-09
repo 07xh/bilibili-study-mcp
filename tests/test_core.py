@@ -2,7 +2,7 @@ import json
 import unittest
 from unittest.mock import Mock, MagicMock
 from bilibili_study_mcp.core import (StudyError, parse_video, normalize_body, choose_track,
-    normalize_tracks, merge_tracks, segment_page, search_segments, import_srt, import_vtt, format_subtitles)
+    normalize_tracks, merge_tracks, segment_page, search_segments, import_srt, import_vtt, import_bilibili_json, format_subtitles)
 from bilibili_study_mcp.protobuf import parse_tracks, fields
 from bilibili_study_mcp.client import checked_url, CDN_HOSTS, HttpClient, NoRedirect
 from bilibili_study_mcp.service import StudyService
@@ -253,5 +253,37 @@ class TestCore(unittest.TestCase):
         client.cache_scope = "account-two"
         service.get_video_info(BV)
         self.assertEqual(sum(1 for path, _ in client.calls if path == "/x/web-interface/view"), 2)
+
+
+    def test_import_native_bilibili_json(self):
+        payload = json.dumps({"body": [
+            {"from": 1.25, "to": 3.5, "content": "函数", "location": 2},
+            {"from": 4.0, "to": 6.0, "content": "文件"},
+        ]})
+        body, warnings = import_bilibili_json(payload)
+        self.assertEqual(len(body), 2)
+        self.assertEqual(body[0].start, 1.25)
+        self.assertEqual(warnings, [])
+
+    def test_import_native_bilibili_json_rejects_invalid_input(self):
+        values = (
+            "{bad json",
+            json.dumps({"body": [{"from": 1, "to": 2, "content": "x"}]}) + " " * (4 * 1024 * 1024),
+            "[" * 1200 + "]" * 1200,
+        )
+        for value in values:
+            with self.subTest(value_length=len(value)), self.assertRaises(StudyError):
+                import_bilibili_json(value)
+
+    def test_service_import_native_json_keyword_filter(self):
+        payload = json.dumps({"body": [
+            {"from": 1.0, "to": 2.0, "content": "函数定义"},
+            {"from": 3.0, "to": 4.0, "content": "文件读写"},
+        ]})
+        result = StudyService(FakeClient()).import_native_subtitle_json(payload, query="函数")
+        self.assertEqual(result["source"], "user_supplied_bilibili_subtitle_json")
+        self.assertEqual(result["segment_count"], 2)
+        self.assertEqual(result["total_segments"], 1)
+        self.assertEqual(result["segments"][0]["start"], 1.0)
 
 if __name__=="__main__":unittest.main()

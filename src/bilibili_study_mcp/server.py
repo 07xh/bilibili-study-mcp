@@ -49,6 +49,10 @@ def build_server(service):
         """导入用户提供的 SRT 或 WebVTT 字幕。"""
         return call(service.import_timestamped_subtitles,subtitle_text,query,max_segments,offset,input_format)
     @mcp.tool()
+    def import_native_subtitle_json(subtitle_json:str,query:str|None=None,max_segments:int=100,offset:int=0)->dict:
+        """导入用户有权取得的 B站原生字幕 JSON 文件，不访问网络。"""
+        return call(service.import_native_subtitle_json,subtitle_json,query,max_segments,offset)
+    @mcp.tool()
     def get_subtitle_cache_status()->dict:
         """查看当前进程内缓存统计，不返回视频或账号数据。"""
         return call(service.cache_status)
