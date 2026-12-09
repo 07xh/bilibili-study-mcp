@@ -36,12 +36,19 @@ class TTLCache:
             self.hits += 1
             return value
 
+    def _purge_expired(self, now):
+        expired = [key for key, (expires, _) in self._items.items() if expires <= now]
+        for key in expired:
+            del self._items[key]
+
     def set(self, key, value, ttl_seconds=None):
         ttl = self.ttl_seconds if ttl_seconds is None else float(ttl_seconds)
         if not math.isfinite(ttl) or ttl <= 0:
             return
         with self._lock:
-            self._items[key] = (monotonic() + ttl, value)
+            now = monotonic()
+            self._purge_expired(now)
+            self._items[key] = (now + ttl, value)
             self._items.move_to_end(key)
             while len(self._items) > self.max_entries:
                 self._items.popitem(last=False)

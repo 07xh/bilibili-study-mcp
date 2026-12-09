@@ -61,4 +61,4 @@ bilibili-study-mcp --transport stdio
 - 未实现短链接、合集、跨视频索引、持久化缓存、Gemini 集成、自动登录或正式远程鉴权。
 - 完整性检查只能识别时间轴异常，不保证内容语义准确。缓存是单进程单实例设计，不适用于多租户部署；每个账号应使用独立服务实例，切换凭据需重启进程。平台访问被拒绝时，应使用其允许的授权方式或用户自行合法提供的字幕，不尝试绕过。
 
-详见 [开发路线](docs/ROADMAP.md)、[来源说明](docs/SOURCES.md) 和 [测试记录](docs/TEST-RESULTS.md)。
+详见 [开发路线](docs/ROADMAP.md)、[来源说明](docs/SOURCES.md) 和 [测试记录](docs/TEST-RESULTS.md)和[安全边界](docs/SECURITY.md)。
