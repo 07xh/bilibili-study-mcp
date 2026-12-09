@@ -2,7 +2,7 @@ import json
 import unittest
 from unittest.mock import Mock, MagicMock
 from bilibili_study_mcp.core import (StudyError, parse_video, normalize_body, choose_track,
-    normalize_tracks, merge_tracks, segment_page, search_segments, import_srt, import_vtt, import_bilibili_json, format_subtitles)
+    normalize_tracks, normalize_dm_view_tracks, merge_tracks, segment_page, search_segments, import_srt, import_vtt, import_bilibili_json, format_subtitles)
 from bilibili_study_mcp.protobuf import parse_tracks, fields
 from bilibili_study_mcp.client import checked_url, CDN_HOSTS, HttpClient, NoRedirect
 from bilibili_study_mcp.service import StudyService
@@ -24,18 +24,33 @@ def field(tag,value):
     if isinstance(value,str): value=value.encode()
     return vint(tag*8+2)+vint(len(value))+value
 
-def proto():
-    item=field(1,22)+field(3,"ai-zh")+field(4,"中文AI")+field(5,TRACK_URL)
+def dm_view_url(aid=10,cid=20):
+    return f"https://aisubtitle.hdslb.com/bfs/ai_subtitle/prod/{aid}{cid}" + "a"*32 + "?auth_key=test"
+
+def proto(url=TRACK_URL):
+    item=field(1,22)+field(3,"ai-zh")+field(4,"中文AI")+field(5,url)
     return field(1,field(3,item))
 
 class FakeClient:
-    def __init__(self): self.calls=[]
-    def api_json(self,path,params):
+    def __init__(self):
+        self.calls=[]
+        self.call_kwargs=[]
+        self.dm_view_empty=False
+    def api_json(self,path,params,**kwargs):
         self.calls.append((path,params))
+        self.call_kwargs.append(kwargs)
         if path=="/x/web-interface/view":
             return {"bvid":BV,"aid":10,"title":"模拟课程","pages":[{"page":1,"cid":20,"duration":30,"part":"一"},{"page":2,"cid":21,"duration":40,"part":"二"}]}
+        if path=="/x/v2/dm/view":
+            subtitles=[] if self.dm_view_empty else [{
+                "lan":"ai-zh","lan_doc":"中文 AI","subtitle_url":dm_view_url(params["aid"],params["oid"]),
+                "ai_status":2,"ai_type":0,
+            }]
+            return {"subtitle":{"subtitles":subtitles}}
         return {"subtitle":{"subtitles":[{"id":1,"lan":"zh-Hans","subtitle_url":"https://subtitle.bilibili.com/synthetic.json"}]}}
-    def api_binary(self,path,params): self.calls.append((path,params)); return proto()
+    def api_binary(self,path,params):
+        self.calls.append((path,params))
+        return proto(dm_view_url(params["pid"],params["oid"]))
     def subtitle_json(self,url):
         self.calls.append(("download",url))
         return {"body":[{"from":1.25,"to":3.5,"content":"函数"},{"from":4,"to":6.75,"content":"文件"},{"from":7.1,"to":8.2,"content":"函数返回值"}]}
@@ -81,6 +96,68 @@ class TestCore(unittest.TestCase):
         self.assertEqual(len(body),2);self.assertEqual(body[0].start,1.25)
     def test_invalid_srt(self):
         with self.assertRaises(StudyError): import_srt("1\n00:99:00,000 --> 00:00:01,000\n测试")
+    def test_dm_view_url_binding_and_http_upgrade(self):
+        http_url = dm_view_url().replace("https://", "http://")
+        tracks = normalize_dm_view_tracks([{
+            "lan":"ai-zh","subtitle_url":http_url,"ai_status":2,"ai_type":0,
+        }],10,20)
+        self.assertEqual(tracks[0].url,dm_view_url())
+        self.assertEqual(tracks[0].url_binding,"aid_cid_digest_verified")
+        self.assertEqual(tracks[0].source,"bilibili_dm_view")
+
+    def test_dm_view_wrong_video_binding_is_not_verified(self):
+        tracks = normalize_dm_view_tracks([{"lan":"ai-zh","subtitle_url":dm_view_url(11,20)}],10,20)
+        self.assertEqual(tracks[0].url_binding,"dm_view_metadata_only")
+
+    def test_default_selection_prefers_verified_dm_view_track(self):
+        unverified = normalize_dm_view_tracks([{
+            "lan":"zh-Hans","subtitle_url":"https://subtitle.bilibili.com/cc.json",
+        }],10,20)
+        verified = normalize_dm_view_tracks([{
+            "lan":"ai-zh","subtitle_url":dm_view_url(10,20),
+        }],10,20)
+        self.assertEqual(choose_track(unverified+verified).id,verified[0].id)
+
+    def test_dm_view_empty_uses_legacy_json_source(self):
+        client=FakeClient()
+        client.dm_view_empty=True
+        result=StudyService(client).get_video_subtitle_tracks(BV)
+        self.assertEqual(result["tracks"][0]["source"],"bilibili_player_v2")
+        self.assertIn("/x/player/v2",[path for path,_ in client.calls])
+
+    def test_dm_view_denial_does_not_fallback_to_player_json(self):
+        client=FakeClient()
+        original=client.api_json
+        def deny_dm_view(path,params,**kwargs):
+            if path=="/x/v2/dm/view":
+                raise StudyError("access_restricted","HTTP 412")
+            return original(path,params,**kwargs)
+        client.api_json=deny_dm_view
+        with self.assertRaises(StudyError) as error:
+            StudyService(client).get_video_subtitle_tracks(BV)
+        self.assertEqual(error.exception.code,"access_restricted")
+        self.assertNotIn("/x/player/v2",[path for path,_ in client.calls])
+
+    def test_dm_view_api_is_anonymous_and_sets_video_referer(self):
+        client=HttpClient(sessdata="TEST_ONLY")
+        response=Mock()
+        response.headers={}
+        response.read.return_value=b'{"code":0,"data":{"subtitle":{"subtitles":[]}}}'
+        client._opener=MagicMock()
+        client._opener.open.return_value.__enter__.return_value=response
+        referer=f"https://www.bilibili.com/video/{BV}/"
+        client.api_json("/x/v2/dm/view",{"aid":10,"oid":20,"type":1},anonymous=True,referer=referer)
+        request=client._opener.open.call_args.args[0]
+        self.assertIsNone(request.get_header("Cookie"))
+        self.assertEqual(request.get_header("Referer"),referer)
+        self.assertEqual(request.get_header("Origin"),"https://www.bilibili.com")
+
+    def test_dm_view_rejects_untrusted_cdn_host(self):
+        with self.assertRaises(StudyError):
+            normalize_dm_view_tracks([{
+                "lan":"ai-zh","subtitle_url":"https://evil.example/subtitle.json",
+            }],10,20)
+
     def test_cdn_allowlist(self):
         self.assertEqual(checked_url("//aisubtitle.hdslb.com/a",CDN_HOSTS),"https://aisubtitle.hdslb.com/a")
         for u in ("http://aisubtitle.hdslb.com/a","https://127.0.0.1/a","https://aisubtitle.hdslb.com.evil.test/a","https://user@aisubtitle.hdslb.com/a","https://aisubtitle.hdslb.com:443/a"):
@@ -95,7 +172,15 @@ class TestCore(unittest.TestCase):
         self.assertEqual(e.exception.code,"access_restricted");self.assertEqual(client._opener.open.call_count,1)
     def test_json_and_proto_merged_even_json_nonempty(self):
         client=FakeClient();r=StudyService(client,enable_protobuf=True).get_video_subtitle_tracks(URL)
-        self.assertEqual({t["language"] for t in r["tracks"]},{"zh-Hans","ai-zh"});self.assertNotIn("url",r["tracks"][0]);self.assertEqual(client.calls[1][1]["cid"],21)
+        self.assertEqual({t["language"] for t in r["tracks"]},{"ai-zh"})
+        self.assertNotIn("url",r["tracks"][0])
+        self.assertEqual(client.calls[1][0],"/x/v2/dm/view")
+        self.assertEqual(client.calls[1][1],{"aid":10,"oid":21,"type":1})
+        self.assertTrue(client.call_kwargs[1]["anonymous"])
+        self.assertEqual(r["tracks"][0]["source"],"bilibili_dm_view")
+        self.assertEqual(r["tracks"][0]["url_binding"],"aid_cid_digest_verified")
+        self.assertEqual(r["tracks"][0]["ai_status"],2)
+        self.assertEqual(r["tracks"][0]["ai_type"],0)
     def test_stop_on_denial(self):
         client=FakeClient();client.api_json=Mock(side_effect=StudyError("access_restricted","test"));client.api_binary=Mock()
         with self.assertRaises(StudyError): StudyService(client,enable_protobuf=True).get_video_subtitle_tracks(BV)
@@ -202,6 +287,7 @@ class TestCore(unittest.TestCase):
         client = FakeClient()
         client.api_json = Mock(side_effect=[
             {"bvid": BV, "aid": 10, "title": "课程", "pages": [{"page": 1, "cid": 20, "duration": 30, "part": "一"}]},
+            {"subtitle": {"subtitles": []}},
             {"subtitle": {"subtitles": []}},
         ])
         client.api_binary = Mock(side_effect=StudyError("access_restricted", "HTTP 412"))

@@ -5,6 +5,7 @@ import ssl
 import http.client
 import hashlib
 import math
+import re
 import threading
 import time
 import urllib.error
@@ -63,11 +64,25 @@ class HttpClient:
                 time.sleep(delay)
             self._last_request = time.monotonic()
 
-    def _read(self, url, *, api=False, binary=False):
+    def _read(self, url, *, api=False, binary=False, anonymous=False, referer=None):
         url = checked_url(url, {API} if api else CDN_HOSTS)
         self._pace()
-        headers = {"Accept": "application/octet-stream" if binary else "application/json", "User-Agent": "BilibiliStudyMCP/0.6", "Accept-Encoding": "identity"}
-        if api and self._session:
+        headers = {"Accept": "application/octet-stream" if binary else "application/json", "User-Agent": "BilibiliStudyMCP/0.7", "Accept-Encoding": "identity"}
+        if referer is not None:
+            try:
+                parts = urlsplit(referer)
+                if (
+                    parts.scheme != "https" or parts.hostname != "www.bilibili.com"
+                    or parts.username is not None or parts.password is not None
+                    or parts.port is not None or parts.query or parts.fragment
+                    or not re.fullmatch(r"/video/BV[A-Za-z0-9]{10}/?", parts.path)
+                ):
+                    fail("unsafe_referer", "B站请求 Referer 无效")
+            except ValueError:
+                fail("unsafe_referer", "B站请求 Referer 无效")
+            headers["Referer"] = referer
+            headers["Origin"] = "https://www.bilibili.com"
+        if api and self._session and not anonymous:
             headers["Cookie"] = "SESSDATA=" + self._session
         req = urllib.request.Request(url, headers=headers, method="GET")
         try:
@@ -96,8 +111,11 @@ class HttpClient:
         except (ValueError, UnicodeError):
             fail("upstream_format_error", "上游 JSON 解析失败")
 
-    def api_json(self, path, params):
-        obj = self._json(self._read("https://"+API+path+"?"+urlencode(params), api=True))
+    def api_json(self, path, params, *, anonymous=False, referer=None):
+        obj = self._json(self._read(
+            "https://"+API+path+"?"+urlencode(params),
+            api=True, anonymous=anonymous, referer=referer,
+        ))
         if not isinstance(obj, dict) or type(obj.get("code")) is not int:
             fail("upstream_format_error", "API 状态结构异常")
         code = obj["code"]
