@@ -8,6 +8,7 @@
 - Add cache statistics tool without exposing cache keys, signed URLs, or credentials.
 - Purge expired entries before LRU eviction; tighten WebVTT header validation and document the single-account process boundary.
 - Add an MCP stdio client integration test for initialization, tool discovery and local subtitle import.
+- Namespace all three cache layers with an opaque one-way account fingerprint; add account-switch isolation tests.
 
 ## 0.1.0
 - Initial independent subtitle MCP prototype with JSON and experimental Protobuf metadata parsing, video pages, transcript pagination, keyword search, notes, SRT import, and safe bounded HTTP access.

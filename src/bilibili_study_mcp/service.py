@@ -25,7 +25,7 @@ class StudyService:
 
     def _metadata(self, video, page=None):
         bvid, selected = parse_video(video, page)
-        key = (bvid, selected)
+        key = (getattr(self.client, "cache_scope", "anonymous"), bvid, selected)
         cached = self._metadata_cache.get(key)
         if cached is not None:
             v, pages = cached
@@ -74,7 +74,7 @@ class StudyService:
         }
 
     def _tracks(self, v):
-        cache_key = (v.bvid, v.cid, self.enable_protobuf)
+        cache_key = (getattr(self.client, "cache_scope", "anonymous"), v.bvid, v.cid, self.enable_protobuf)
         cached = self._track_cache.get(cache_key)
         if cached is not None:
             return cached
@@ -138,7 +138,7 @@ class StudyService:
         track = choose_track(tracks, language)
         # Do not keep a signed subtitle URL in the cache key or in logs.
         url_digest = sha256(track.url.encode("utf-8")).hexdigest()
-        cache_key = (v.bvid, v.cid, track.id, track.language, url_digest)
+        cache_key = (getattr(self.client, "cache_scope", "anonymous"), v.bvid, v.cid, track.id, track.language, url_digest)
         cached = self._body_cache.get(cache_key)
         if cached is None:
             body, warnings = normalize_body(self.client.subtitle_json(track.url), v.duration)

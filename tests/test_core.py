@@ -237,4 +237,21 @@ class TestCore(unittest.TestCase):
             StudyService(client).export_video_subtitles(BV, output_format="txt")
         self.assertEqual(client.calls, [])
 
+
+    def test_http_client_cache_scope_is_opaque(self):
+        first = HttpClient(sessdata="private-session-one")
+        second = HttpClient(sessdata="private-session-two")
+        self.assertNotEqual(first.cache_scope, second.cache_scope)
+        self.assertNotIn("private-session-one", first.cache_scope)
+        self.assertEqual(HttpClient().cache_scope, "anonymous")
+
+    def test_cache_scope_separates_metadata(self):
+        client = FakeClient()
+        client.cache_scope = "account-one"
+        service = StudyService(client)
+        service.get_video_info(BV)
+        client.cache_scope = "account-two"
+        service.get_video_info(BV)
+        self.assertEqual(sum(1 for path, _ in client.calls if path == "/x/web-interface/view"), 2)
+
 if __name__=="__main__":unittest.main()

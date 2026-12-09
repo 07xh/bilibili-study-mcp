@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import ssl
 import http.client
+import hashlib
 import urllib.error
 import urllib.request
 from urllib.parse import urlsplit, urlencode
@@ -39,6 +40,13 @@ class HttpClient:
         self._session = sessdata
         self._timeout = float(timeout)
         self._opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect(), urllib.request.HTTPSHandler(context=ssl.create_default_context()))
+
+    @property
+    def cache_scope(self):
+        """Opaque account namespace; never expose or persist the credential itself."""
+        if not self._session:
+            return "anonymous"
+        return hashlib.sha256(self._session.encode("utf-8")).hexdigest()
 
     def _read(self, url, *, api=False, binary=False):
         url = checked_url(url, {API} if api else CDN_HOSTS)
