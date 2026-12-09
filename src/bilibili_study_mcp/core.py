@@ -165,13 +165,14 @@ def normalize_dm_view_url(url, aid, cid):
     production_prefix = "/bfs/ai_subtitle/prod/"
     if host == "aisubtitle.hdslb.com" and parts.path.startswith(production_prefix):
         object_name = parts.path[len(production_prefix):]
-        production_object = re.fullmatch(r"([0-9]+)([0-9a-fA-F]{32})", object_name)
-        if production_object:
-            if production_object.group(1) != f"{aid}{cid}":
-                fail("subtitle_binding_mismatch", "字幕地址与当前视频分P不匹配")
+        expected_prefix = f"{aid}{cid}"
+        if object_name.startswith(expected_prefix):
+            digest = object_name[len(expected_prefix):]
+            if not re.fullmatch(r"[0-9a-fA-F]{32}", digest):
+                fail("subtitle_binding_unverified", "AI 字幕对象名摘要格式无法验证")
             binding = "aid_cid_prefix_digest_shape_verified"
-        elif object_name.startswith(f"{aid}{cid}"):
-            fail("subtitle_binding_unverified", "AI 字幕对象名格式无法验证")
+        elif re.fullmatch(r"[0-9]+[0-9a-fA-F]{32}", object_name):
+            fail("subtitle_binding_mismatch", "字幕地址与当前视频分P不匹配")
     normalized = urlunsplit(("https", host, parts.path, parts.query, ""))
     return normalized, binding
 
