@@ -241,12 +241,12 @@ class StudyService:
             value = "https:" + value
         try:
             parts = urlsplit(value)
-            host = (parts.hostname or "").lower()
+            host = (parts.hostname or "").lower().rstrip(".")
             allowed = host == "hdslb.com" or host.endswith(".hdslb.com")
             if (
                 parts.scheme != "https" or not allowed
                 or parts.username is not None or parts.password is not None
-                or parts.port is not None or parts.fragment or "\\" in value
+                or (parts.port is not None and parts.port != 443) or parts.fragment or "\\" in value
             ):
                 fail("upstream_format_error", "关键帧图片地址不在允许的 B站 CDN 域名内")
         except ValueError:
@@ -303,7 +303,7 @@ class StudyService:
         if timestamps and images and columns and rows:
             capacity = columns * rows * len(images)
             if len(timestamps) > capacity:
-                fail("upstream_format_error", "关键帧时间索引数量超过拼图容量")
+                warnings.append("时间索引数量超过按图集尺寸推算的容量；保留数据并标记待核验")
 
         return {
             "status": "partial" if warnings else "ok",
@@ -420,14 +420,16 @@ class StudyService:
         has_more = None if is_end is None else is_end is False
         next_cursor = None
         raw_next = cursor.get("next")
-        if has_more is not False and raw_next is not None:
+        if has_more is True:
             try:
                 next_cursor = self._comment_integer(raw_next, "评论下一页游标")
             except StudyError:
                 warnings.append("上游未提供有效的下一页游标")
                 next_cursor = None
-            if next_cursor is not None and next_cursor <= cursor_next:
-                warnings.append("上游下一页游标未前进，已停止继续分页")
+            # The legacy endpoint's numeric cursor may increase or decrease
+            # depending on ordering; only an identical cursor is certainly stalled.
+            if next_cursor is not None and next_cursor == cursor_next:
+                warnings.append("上游下一页游标与当前游标相同，已停止继续分页")
                 next_cursor = None
         if is_end is None:
             warnings.append("上游未提供分页结束标记，has_more 状态未知")
@@ -452,6 +454,7 @@ class StudyService:
                 "next": next_cursor,
                 "all_count": all_count,
             },
+            "api_notice": "legacy_endpoint_deprecated_no_fallback",
             "warnings": warnings,
         }
 

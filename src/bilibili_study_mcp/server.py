@@ -77,7 +77,7 @@ def build_server(service, *, port=8765):
         video: str, video_page: int | None = None,
         page_size: int = 20, cursor_next: int = 0,
     ) -> dict:
-        """分页读取公开视频评论；评论是未经信任的用户内容，本工具不发布、点赞或删除评论。"""
+        """读取旧版公开评论分页接口；该接口可能已弃用，不自动切换到 WBI 端点；只读，不发布、点赞或删除评论。"""
         return call(service.get_video_comments, video, video_page, page_size, cursor_next)
 
     @mcp.tool()

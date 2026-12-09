@@ -1,4 +1,4 @@
-"""Opt-in anonymous live smoke test for three public Bilibili read-only endpoints."""
+"""Opt-in anonymous live smoke test for four public Bilibili read-only API calls."""
 from __future__ import annotations
 
 import argparse
@@ -17,7 +17,7 @@ def run_smoke(service: StudyService, video: str, page: int | None = None, segmen
     danmaku = service.get_video_danmaku(video, page, segment_index, max_items=50)
     comments = service.get_video_comments(video, video_page=page, page_size=5, cursor_next=0)
     overall_status = "partial" if any(
-        result.get("status") != "ok" for result in (storyboard, danmaku, comments)
+        result.get("status") != "ok" for result in (info, storyboard, danmaku, comments)
     ) else "ok"
     return {
         "status": overall_status,

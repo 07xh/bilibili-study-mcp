@@ -124,6 +124,7 @@ class GeminiClient:
             fail("ai_upstream_format_error", "EveryInfra Gemini API 响应结构异常")
         if not isinstance(summary, str) or not summary.strip():
             fail("ai_upstream_format_error", "Gemini 没有返回可用的文本摘要")
+        summary = summary.strip()
         if len(summary) > 20_000:
             summary = summary[:20_000]
             truncated = True
@@ -135,6 +136,6 @@ class GeminiClient:
             "model": model,
             "source": "user_supplied_subtitle_excerpt",
             "external_processing": True,
-            "summary": summary.strip(),
+            "summary": summary,
             "truncated": truncated,
         }

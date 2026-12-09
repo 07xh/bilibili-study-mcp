@@ -188,8 +188,8 @@ class TestReadOnlyModules(unittest.TestCase):
 
     def test_comments_detects_non_advancing_cursor(self):
         client = FakeClient()
-        client.comments["cursor"]["next"] = 0
-        result = StudyService(client).get_video_comments(BV)
+        client.comments["cursor"]["next"] = 77
+        result = StudyService(client).get_video_comments(BV, cursor_next=77)
         self.assertTrue(result["has_more"])
         self.assertIsNone(result["cursor_next"])
         self.assertEqual(result["status"], "partial")
@@ -225,16 +225,19 @@ class TestReadOnlyModules(unittest.TestCase):
     def test_storyboard_rejects_timestamp_count_above_sprite_capacity(self):
         client = FakeClient()
         client.storyboard["index"] = list(range(101))
-        with self.assertRaises(StudyError):
-            StudyService(client).get_video_storyboard(BV)
+        result = StudyService(client).get_video_storyboard(BV)
+        self.assertEqual(result["status"], "partial")
+        self.assertTrue(any("容量" in warning for warning in result["warnings"]))
 
     def test_comments_missing_is_end_is_unknown_not_false(self):
         client = FakeClient()
         client.comments["cursor"] = {"next": 123, "all_count": 50}
         result = StudyService(client).get_video_comments(BV, cursor_next=77)
         self.assertIsNone(result["has_more"])
-        self.assertEqual(result["cursor_next"], 123)
+        self.assertIsNone(result["cursor_next"])
+        self.assertIsNone(result["cursor"]["next"])
         self.assertEqual(result["cursor"]["all_count"], 50)
+        self.assertEqual(result["api_notice"], "legacy_endpoint_deprecated_no_fallback")
         self.assertEqual(result["status"], "partial")
         self.assertTrue(result["warnings"])
 
@@ -253,6 +256,22 @@ class TestReadOnlyModules(unittest.TestCase):
         payload = bytes_field(1, element) * 2000
         with self.assertRaises(StudyError):
             parse_danmaku_segment(payload, max_items=2000)
+
+
+
+    def test_comments_accepts_decreasing_numeric_cursor(self):
+        client = FakeClient()
+        client.comments["cursor"]["next"] = 130
+        result = StudyService(client).get_video_comments(BV, cursor_next=150)
+        self.assertTrue(result["has_more"])
+        self.assertEqual(result["cursor_next"], 130)
+        self.assertEqual(result["status"], "ok")
+
+    def test_storyboard_allows_default_https_port_and_trailing_dot_host(self):
+        self.assertEqual(
+            StudyService._storyboard_url("https://i0.hdslb.com.:443/bfs/videoshot/x.jpg"),
+            "https://i0.hdslb.com.:443/bfs/videoshot/x.jpg",
+        )
 
 
 
