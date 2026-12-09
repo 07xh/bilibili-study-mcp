@@ -160,9 +160,11 @@ class TestCore(unittest.TestCase):
         self.assertEqual(cache.get("a"), 1)
         cache.set("b", 2)
         cache.set("c", 3)
-        self.assertIsNone(cache.get("b"))
-        time.sleep(0.03)
         self.assertIsNone(cache.get("a"))
+        self.assertEqual(cache.get("b"), 2)
+        time.sleep(0.03)
+        self.assertIsNone(cache.get("b"))
+        self.assertIsNone(cache.get("c"))
         self.assertEqual(cache.stats()["entries"], 0)
 
     def test_metadata_cache_reuses_video_view(self):
