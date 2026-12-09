@@ -161,7 +161,7 @@ def normalize_body(payload, duration=None):
             fail("upstream_format_error", "字幕段结构异常")
         start, end = number(item.get("from")), number(item.get("to"))
         text = item.get("content")
-        if start < 0 or end < start or not isinstance(text, str) or not text.strip() or len(text) > MAX_TEXT:
+        if start < 0 or end <= start or not isinstance(text, str) or not text.strip() or len(text) > MAX_TEXT:
             fail("upstream_format_error", "字幕段时间或文本异常")
         if start < previous and "out_of_order" not in warnings:
             warnings.append("out_of_order")

@@ -182,6 +182,8 @@ class StudyService:
 
     def export_video_subtitles(self, video, page=None, language=None, output_format="srt",
                                offset=0, max_segments=100):
+        if output_format not in {"srt", "vtt"}:
+            fail("invalid_input", "导出格式仅支持 srt 或 vtt")
         v, track, body, warnings, protocols, errors, all_checked = self._transcript(video, page, language)
         result = segment_page(body, offset, max_segments)
         selected = body[offset:offset + len(result["segments"])]
