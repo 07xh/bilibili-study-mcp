@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "bilibili-study-mcp"
+version = "0.1.0"
+requires-python = ">=3.11"
+description = "Read-only Bilibili study subtitle tools with bounded decoding"
+dependencies = []
+
+[project.optional-dependencies]
+mcp = ["mcp>=1.12,<2"]
+
+[project.scripts]
+bilibili-study-mcp = "bilibili_study_mcp.server:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

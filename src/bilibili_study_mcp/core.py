@@ -1,0 +1,227 @@
+"""Original implementation based on publicly documented response shapes."""
+from __future__ import annotations
+import json
+import math
+import re
+from dataclasses import dataclass, asdict
+from urllib.parse import urlsplit, parse_qs
+
+MAX_BYTES = 4 * 1024 * 1024
+MAX_SEGMENTS = 20_000
+MAX_TEXT = 8_000
+MAX_PAGE_SIZE = 300
+MAX_TRACKS = 64
+
+class StudyError(Exception):
+    def __init__(self, code: str, message: str):
+        super().__init__(message)
+        self.code = code
+
+    def result(self):
+        return {"status": self.code, "message": str(self)}
+
+@dataclass(frozen=True)
+class Video:
+    bvid: str
+    aid: int
+    cid: int
+    page: int
+    title: str
+    duration: float | None
+
+@dataclass(frozen=True)
+class Track:
+    id: str
+    language: str
+    label: str
+    url: str
+    protocol: str
+
+    def public(self):
+        return {"id": self.id, "language": self.language, "label": self.label,
+                "kind": "platform_ai" if self.language.startswith("ai-") else "platform_other",
+                "protocol": self.protocol}
+
+@dataclass(frozen=True)
+class Segment:
+    start: float
+    end: float
+    text: str
+
+
+def fail(code, message):
+    raise StudyError(code, message)
+
+
+def parse_video(value: str, page: int | None = None) -> tuple[str, int]:
+    if not isinstance(value, str) or len(value) > 500:
+        fail("invalid_input", "无效的视频标识")
+    value = value.strip()
+    selected = 1
+    if re.fullmatch(r"BV[A-Za-z0-9]{10}", value):
+        bvid = value
+    else:
+        try:
+            u = urlsplit(value)
+            if u.scheme != "https" or u.hostname not in {"www.bilibili.com", "bilibili.com"} or u.username or u.password or u.port is not None:
+                fail("invalid_input", "仅支持 BV 号和 B站完整 HTTPS 视频链接")
+            m = re.fullmatch(r"/video/(BV[A-Za-z0-9]{10})/?", u.path)
+            if not m:
+                fail("invalid_input", "视频链接无效")
+            bvid = m.group(1)
+            p = parse_qs(u.query).get("p", ["1"])
+            if len(p) != 1:
+                fail("invalid_input", "分P参数重复")
+            selected = int(p[0])
+        except (ValueError, TypeError):
+            fail("invalid_input", "视频链接或分P参数无效")
+    selected = selected if page is None else page
+    if type(selected) is not int or not 1 <= selected <= 10_000:
+        fail("invalid_input", "分P必须为1至10000之间的整数")
+    return bvid, selected
+
+
+def positive_id(value):
+    if type(value) is not int or value <= 0:
+        fail("upstream_format_error", "视频标识缺失或异常")
+    return value
+
+
+def number(value):
+    if type(value) not in (int, float) or not math.isfinite(value):
+        fail("upstream_format_error", "无效时间戳")
+    return float(value)
+
+
+def normalize_tracks(items, protocol):
+    if not isinstance(items, list) or len(items) > MAX_TRACKS:
+        fail("upstream_format_error", "字幕轨道结构或数量异常")
+    tracks = []
+    for item in items:
+        if not isinstance(item, dict):
+            fail("upstream_format_error", "字幕轨道结构异常")
+        lan, url = item.get("lan"), item.get("subtitle_url")
+        if not isinstance(lan, str) or not 1 <= len(lan) <= 64 or not isinstance(url, str) or not url:
+            fail("upstream_format_error", "字幕轨道字段缺失")
+        identifier = item.get("id_str") or item.get("id") or lan
+        label = item.get("lan_doc") or lan
+        tracks.append(Track(str(identifier)[:128], lan, str(label)[:128], url, protocol))
+    return tracks
+
+
+def merge_tracks(*groups):
+    # IDs are not guaranteed to be cross-protocol identifiers. Preserve distinct
+    # same-language tracks while deduplicating identical language + source URL.
+    out = {}
+    for group in groups:
+        for t in group:
+            out.setdefault((t.language, t.url.removeprefix("https:") if t.url.startswith("https://") else t.url), t)
+    if len(out) > MAX_TRACKS:
+        fail("resource_limit", "字幕轨道过多")
+    return list(out.values())
+
+
+def choose_track(tracks, language=None):
+    if not tracks:
+        fail("no_subtitle", "已成功读取的接口未返回字幕轨道")
+    if language is not None:
+        match = [t for t in tracks if t.language == language]
+        if not match:
+            fail("language_unavailable", "指定语言不存在；请先查看字幕轨道")
+        return match[0]
+    priority = ("zh-Hans", "zh-CN", "ai-zh", "zh-Hant", "en", "ai-en")
+    return min(tracks, key=lambda t: priority.index(t.language) if t.language in priority else len(priority))
+
+
+def normalize_body(payload, duration=None):
+    if not isinstance(payload, dict) or not isinstance(payload.get("body"), list):
+        fail("upstream_format_error", "字幕正文结构异常")
+    raw = payload["body"]
+    if not raw:
+        fail("empty_subtitle", "字幕轨道正文为空")
+    if len(raw) > MAX_SEGMENTS:
+        fail("resource_limit", "字幕段数超限")
+    out = []
+    warnings = []
+    previous = -1.0
+    for item in raw:
+        if not isinstance(item, dict):
+            fail("upstream_format_error", "字幕段结构异常")
+        start, end = number(item.get("from")), number(item.get("to"))
+        text = item.get("content")
+        if start < 0 or end < start or not isinstance(text, str) or not text.strip() or len(text) > MAX_TEXT:
+            fail("upstream_format_error", "字幕段时间或文本异常")
+        if start < previous and "out_of_order" not in warnings:
+            warnings.append("out_of_order")
+        previous = start
+        out.append(Segment(start, end, text))
+    if duration is not None and max(s.end for s in out) > duration + 5:
+        warnings.append("exceeds_video_duration")
+    return out, warnings
+
+
+def segment_page(segments, offset=0, limit=MAX_PAGE_SIZE, start_seconds=None, end_seconds=None):
+    if type(offset) is not int or offset < 0 or type(limit) is not int or not 1 <= limit <= MAX_PAGE_SIZE:
+        fail("invalid_input", "分页参数无效")
+    for bound in (start_seconds, end_seconds):
+        if bound is not None and (type(bound) not in (int, float) or not math.isfinite(bound) or bound < 0):
+            fail("invalid_input", "时间范围无效")
+    if start_seconds is not None and end_seconds is not None and start_seconds > end_seconds:
+        fail("invalid_input", "起始时间不能大于结束时间")
+    chosen = [s for s in segments if (start_seconds is None or s.end >= start_seconds) and (end_seconds is None or s.start <= end_seconds)]
+    result = []
+    size = 0
+    for s in chosen[offset:offset+limit]:
+        item = asdict(s)
+        size += len(json.dumps(item, ensure_ascii=False).encode())
+        if size > 180_000:
+            break
+        result.append(item)
+    end = offset + len(result)
+    return {"segments": result, "total_segments": len(chosen), "returned_segments": len(result),
+            "next_offset": end if end < len(chosen) else None, "truncated": end < len(chosen)}
+
+
+def search_segments(segments, query, context=1, max_results=20):
+    if not isinstance(query, str) or not 1 <= len(query.strip()) <= 150:
+        fail("invalid_input", "关键词长度无效")
+    if type(context) is not int or not 0 <= context <= 5 or type(max_results) is not int or not 1 <= max_results <= 100:
+        fail("invalid_input", "搜索参数无效")
+    indices = [i for i, s in enumerate(segments) if query.casefold() in s.text.casefold()]
+    matches = []
+    used = 0
+    for i in indices[:max_results]:
+        item = {"match": asdict(segments[i]), "context": [asdict(s) for s in segments[max(0,i-context):i+context+1]]}
+        used += len(json.dumps(item, ensure_ascii=False).encode())
+        if used > 180_000:
+            break
+        matches.append(item)
+    return {"total_matches": len(indices), "matches": matches, "truncated": len(matches) < len(indices)}
+
+
+def import_srt(text):
+    if not isinstance(text, str) or len(text.encode()) > MAX_BYTES:
+        fail("resource_limit", "字幕输入超限")
+    text = text.lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "\n")
+    pattern = re.compile(r"(\d{1,4}:\d{2}:\d{2}[,.]\d{3})\s+-->\s+(\d{1,4}:\d{2}:\d{2}[,.]\d{3})(?:\s+.*)?")
+    def seconds(s):
+        h, m, sec = s.replace(",", ".").split(":")
+        if int(m) >= 60 or float(sec) >= 60:
+            fail("invalid_input", "字幕时间戳无效")
+        return int(h)*3600 + int(m)*60 + float(sec)
+    body = []
+    for block in re.split(r"\n[ \t]*\n", text.strip()):
+        lines = block.splitlines()
+        if lines and lines[0].strip() == "WEBVTT":
+            continue
+        if lines and lines[0].strip().isdigit():
+            lines = lines[1:]
+        if not lines:
+            continue
+        m = pattern.fullmatch(lines[0].strip())
+        if not m or len(lines) < 2:
+            fail("invalid_input", "不支持或损坏的字幕段")
+        body.append({"from": seconds(m[1]), "to": seconds(m[2]), "content": "\n".join(lines[1:])})
+        if len(body) > MAX_SEGMENTS:
+            fail("resource_limit", "字幕段数超限")
+    return normalize_body({"body": body})

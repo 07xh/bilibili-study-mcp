@@ -1,0 +1,89 @@
+"""Bounded HTTPS client. Never retry around an upstream access denial."""
+from __future__ import annotations
+import json
+import ssl
+import urllib.error
+import urllib.request
+from urllib.parse import urlsplit, urlencode
+from .core import MAX_BYTES, fail
+
+API = "api.bilibili.com"
+CDN_HOSTS = frozenset({"aisubtitle.hdslb.com", "subtitle.bilibili.com"})
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+def checked_url(url, hosts):
+    if not isinstance(url, str) or len(url) > 4096 or any(ord(c) < 32 or ord(c) == 127 for c in url):
+        fail("unsafe_url", "不受支持的请求地址")
+    if url.startswith("//"):
+        url = "https:" + url
+    try:
+        parts = urlsplit(url)
+        if parts.scheme != "https" or parts.hostname not in hosts or parts.username is not None or parts.password is not None or parts.port is not None or parts.fragment or "\\" in url:
+            fail("unsafe_url", "不受支持的请求地址")
+    except ValueError:
+        fail("unsafe_url", "不受支持的请求地址")
+    return url
+
+
+class HttpClient:
+    def __init__(self, *, sessdata=None, timeout=10):
+        if sessdata and (len(sessdata) > 4096 or any(c in sessdata for c in "\r\n;")):
+            fail("invalid_config", "授权配置格式无效")
+        self._session = sessdata
+        self._timeout = timeout
+        self._opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect(), urllib.request.HTTPSHandler(context=ssl.create_default_context()))
+
+    def _read(self, url, *, api=False, binary=False):
+        url = checked_url(url, {API} if api else CDN_HOSTS)
+        headers = {"Accept": "application/octet-stream" if binary else "application/json", "User-Agent": "BilibiliStudyMCP/0.1", "Accept-Encoding": "identity"}
+        if api and self._session:
+            headers["Cookie"] = "SESSDATA=" + self._session
+        req = urllib.request.Request(url, headers=headers, method="GET")
+        try:
+            with self._opener.open(req, timeout=self._timeout) as response:
+                length = response.headers.get("Content-Length")
+                if length and length.isdecimal() and int(length) > MAX_BYTES:
+                    fail("resource_limit", "上游响应超限")
+                if response.headers.get("Content-Encoding", "identity").lower() != "identity":
+                    fail("upstream_format_error", "未支持的响应编码")
+                data = response.read(MAX_BYTES+1)
+                if len(data) > MAX_BYTES:
+                    fail("resource_limit", "上游响应超限")
+                return data
+        except urllib.error.HTTPError as e:
+            if e.code in (401,403,412,429):
+                fail("access_restricted", f"上游拒绝或限制访问（HTTP {e.code}），不会自动重试或切换接口规避限制")
+            if 300 <= e.code < 400:
+                fail("unsafe_redirect", "上游重定向已拒绝")
+            fail("upstream_http_error", f"上游 HTTP {e.code}")
+        except (urllib.error.URLError, TimeoutError, OSError):
+            fail("upstream_unavailable", "上游连接失败或超时")
+
+    def _json(self, raw):
+        try:
+            return json.loads(raw.decode("utf-8"))
+        except (ValueError, UnicodeError):
+            fail("upstream_format_error", "上游 JSON 解析失败")
+
+    def api_json(self, path, params):
+        obj = self._json(self._read("https://"+API+path+"?"+urlencode(params), api=True))
+        if not isinstance(obj, dict) or type(obj.get("code")) is not int:
+            fail("upstream_format_error", "API 状态结构异常")
+        code = obj["code"]
+        if code != 0:
+            if code in (-101, -403, -412, -352, -509):
+                fail("access_restricted", f"上游授权或访问受限（code {code}）")
+            fail("upstream_api_error", f"上游 API 错误（code {code}）")
+        if not isinstance(obj.get("data"), dict):
+            fail("upstream_format_error", "API 数据结构异常")
+        return obj["data"]
+
+    def api_binary(self, path, params):
+        return self._read("https://"+API+path+"?"+urlencode(params), api=True, binary=True)
+
+    def subtitle_json(self, url):
+        return self._json(self._read(url))

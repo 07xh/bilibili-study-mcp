@@ -1,0 +1,115 @@
+import json
+import unittest
+from unittest.mock import Mock, MagicMock
+from bilibili_study_mcp.core import (StudyError, parse_video, normalize_body, choose_track,
+    normalize_tracks, merge_tracks, segment_page, search_segments, import_srt)
+from bilibili_study_mcp.protobuf import parse_tracks, fields
+from bilibili_study_mcp.client import checked_url, CDN_HOSTS, HttpClient, NoRedirect
+from bilibili_study_mcp.service import StudyService
+from urllib.error import HTTPError
+
+BV="BV1x341177NN"
+URL="https://www.bilibili.com/video/"+BV+"?p=2"
+TRACK_URL="https://aisubtitle.hdslb.com/synthetic.json"
+
+def vint(x):
+    out=bytearray()
+    while x>127:
+        out.append((x&127)|128); x >>=7
+    out.append(x); return bytes(out)
+
+def field(tag,value):
+    if isinstance(value,int): return vint(tag*8)+vint(value)
+    if isinstance(value,str): value=value.encode()
+    return vint(tag*8+2)+vint(len(value))+value
+
+def proto():
+    item=field(1,22)+field(3,"ai-zh")+field(4,"中文AI")+field(5,TRACK_URL)
+    return field(1,field(3,item))
+
+class FakeClient:
+    def __init__(self): self.calls=[]
+    def api_json(self,path,params):
+        self.calls.append((path,params))
+        if path=="/x/web-interface/view":
+            return {"bvid":BV,"aid":10,"title":"模拟课程","pages":[{"page":1,"cid":20,"duration":30,"part":"一"},{"page":2,"cid":21,"duration":40,"part":"二"}]}
+        return {"subtitle":{"subtitles":[{"id":1,"lan":"zh-Hans","subtitle_url":"https://subtitle.bilibili.com/synthetic.json"}]}}
+    def api_binary(self,path,params): self.calls.append((path,params)); return proto()
+    def subtitle_json(self,url):
+        self.calls.append(("download",url))
+        return {"body":[{"from":1.25,"to":3.5,"content":"函数"},{"from":4,"to":6.75,"content":"文件"},{"from":7.1,"to":8.2,"content":"函数返回值"}]}
+
+class TestCore(unittest.TestCase):
+    def test_explicit_page_one(self): self.assertEqual(parse_video(URL,1),(BV,1))
+    def test_url_page(self): self.assertEqual(parse_video(URL),(BV,2))
+    def test_reject_invalid_hosts(self):
+        for u in ("https://evil.test/video/"+BV,"https://www.bilibili.com.evil.test/video/"+BV,"http://www.bilibili.com/video/"+BV):
+            with self.subTest(u=u),self.assertRaises(StudyError): parse_video(u)
+    def test_invalid_page(self):
+        for p in (0,-1,True,1.5):
+            with self.subTest(p=p),self.assertRaises(StudyError): parse_video(BV,p)
+    def test_protobuf(self): self.assertEqual(parse_tracks(proto())[0]["lan"],"ai-zh")
+    def test_truncated_protobuf(self):
+        with self.assertRaises(StudyError): parse_tracks(proto()[:-1])
+    def test_invalid_protobuf(self):
+        for x in (b"\x00",b"\x80"*11,b"\x0b",b"\x0a\x7f"):
+            with self.subTest(x=x),self.assertRaises(StudyError): fields(x)
+    def test_missing_envelope(self):
+        with self.assertRaises(StudyError): parse_tracks(field(2,"test"))
+    def test_strict_language(self):
+        with self.assertRaises(StudyError) as e: choose_track(normalize_tracks(parse_tracks(proto()),"protobuf"),"en")
+        self.assertEqual(e.exception.code,"language_unavailable")
+    def test_merge_duplicates(self):
+        a=normalize_tracks(parse_tracks(proto()),"protobuf");self.assertEqual(len(merge_tracks(a,a)),1)
+    def test_missing_time(self):
+        with self.assertRaises(StudyError): normalize_body({"body":[{"to":2,"content":"例"}]})
+    def test_invalid_timing(self):
+        for a,b in ((-1,2),(4,3),(float("nan"),4)):
+            with self.subTest(a=a,b=b),self.assertRaises(StudyError): normalize_body({"body":[{"from":a,"to":b,"content":"例"}]})
+    def test_duration_warning(self): self.assertIn("exceeds_video_duration",normalize_body({"body":[{"from":0,"to":100,"content":"例"}]},20)[1])
+    def test_timestamp_and_page(self):
+        body,_=normalize_body(FakeClient().subtitle_json(TRACK_URL)); r=segment_page(body,0,1)
+        self.assertEqual(r["segments"][0]["start"],1.25);self.assertEqual(r["next_offset"],1)
+        self.assertEqual(segment_page(body,1,2)["next_offset"],None)
+    def test_time_range(self):
+        body,_=normalize_body(FakeClient().subtitle_json(TRACK_URL));self.assertEqual(segment_page(body,start_seconds=3,end_seconds=4)["total_segments"],2)
+    def test_search(self):
+        body,_=normalize_body(FakeClient().subtitle_json(TRACK_URL));self.assertEqual(search_segments(body,"函数")["total_matches"],2)
+    def test_import_srt(self):
+        body,_=import_srt("1\n00:00:01,250 --> 00:00:03,500\n函数\n\n2\n00:00:04,000 --> 00:00:06,750\n文件")
+        self.assertEqual(len(body),2);self.assertEqual(body[0].start,1.25)
+    def test_invalid_srt(self):
+        with self.assertRaises(StudyError): import_srt("1\n00:99:00,000 --> 00:00:01,000\n测试")
+    def test_cdn_allowlist(self):
+        self.assertEqual(checked_url("//aisubtitle.hdslb.com/a",CDN_HOSTS),"https://aisubtitle.hdslb.com/a")
+        for u in ("http://aisubtitle.hdslb.com/a","https://127.0.0.1/a","https://aisubtitle.hdslb.com.evil.test/a","https://user@aisubtitle.hdslb.com/a","https://aisubtitle.hdslb.com:443/a"):
+            with self.subTest(u=u),self.assertRaises(StudyError): checked_url(u,CDN_HOSTS)
+    def test_no_redirect(self): self.assertIsNone(NoRedirect().redirect_request(None,None,302,None,{},"https://evil.test"))
+    def test_cookie_isolated(self):
+        client=HttpClient(sessdata="TEST_ONLY");response=Mock();response.headers={};response.read.return_value=b'{}';client._opener=MagicMock();client._opener.open.return_value.__enter__.return_value=response
+        client.subtitle_json(TRACK_URL);self.assertIsNone(client._opener.open.call_args.args[0].get_header("Cookie"))
+    def test_access_denial(self):
+        client=HttpClient();client._opener=Mock();client._opener.open.side_effect=HTTPError("https://api.bilibili.com",412,"",{},None)
+        with self.assertRaises(StudyError) as e:client.api_json("/x/web-interface/view",{})
+        self.assertEqual(e.exception.code,"access_restricted");self.assertEqual(client._opener.open.call_count,1)
+    def test_json_and_proto_merged_even_json_nonempty(self):
+        client=FakeClient();r=StudyService(client,enable_protobuf=True).get_video_subtitle_tracks(URL)
+        self.assertEqual({t["language"] for t in r["tracks"]},{"zh-Hans","ai-zh"});self.assertNotIn("url",r["tracks"][0]);self.assertEqual(client.calls[1][1]["cid"],21)
+    def test_stop_on_denial(self):
+        client=FakeClient();client.api_json=Mock(side_effect=StudyError("access_restricted","test"));client.api_binary=Mock()
+        with self.assertRaises(StudyError): StudyService(client,enable_protobuf=True).get_video_subtitle_tracks(BV)
+        client.api_binary.assert_not_called()
+    def test_transcript(self):
+        r=StudyService(FakeClient(),enable_protobuf=True).get_video_transcript(URL,page=1,language="ai-zh",max_segments=2)
+        self.assertEqual(r["video"]["cid"],20);self.assertEqual(r["next_offset"],2);self.assertEqual(r["track"]["kind"],"platform_ai")
+    def test_search_timestamp_link(self):
+        r=StudyService(FakeClient()).search_transcript(URL,"函数");self.assertEqual(r["total_matches"],2);self.assertIn("?p=2&t=1",r["matches"][0]["timestamp_url"])
+    def test_notes(self):
+        r=StudyService(FakeClient()).export_video_notes(BV,max_segments=1);self.assertIn("1.250",r["markdown"]);self.assertTrue(r["truncated"])
+    def test_page_out_of_range(self):
+        with self.assertRaises(StudyError): StudyService(FakeClient()).get_video_subtitle_tracks(BV,3)
+    def test_import_filter(self):
+        r=StudyService(FakeClient()).import_timestamped_subtitles("1\n00:00:01,250 --> 00:00:03,500\n函数\n\n2\n00:00:04,000 --> 00:00:06,750\n文件",query="函数")
+        self.assertEqual(r["segment_count"],2);self.assertEqual(r["total_segments"],1)
+
+if __name__=="__main__":unittest.main()
