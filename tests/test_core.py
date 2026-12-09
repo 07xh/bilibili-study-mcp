@@ -116,7 +116,7 @@ class TestCore(unittest.TestCase):
         self.assertEqual(error.exception.code,"subtitle_binding_mismatch")
 
     def test_dm_view_unknown_ai_production_object_is_not_verified(self):
-        unknown = dm_view_url().replace("a"*32, "a"*31)
+        unknown = dm_view_url().replace("a"*32, "a"*31 + "g")
         with self.assertRaises(StudyError) as error:
             normalize_dm_view_tracks([{"lan":"ai-zh","subtitle_url":unknown}],10,20)
         self.assertEqual(error.exception.code,"subtitle_binding_unverified")
