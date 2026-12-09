@@ -2,6 +2,7 @@
 
 ## 0.3.0
 - Add offline import for user-supplied native Bilibili subtitle JSON with size, timestamp and segment validation.
+- Count UTF-8 input bytes in bounded chunks before JSON parsing to avoid allocating a full encoded copy; catch excessive nesting and reject boolean/non-finite timestamps.
 - Expose native JSON import as a tenth MCP tool and cover it in the stdio client integration test.
 
 ## 0.2.0

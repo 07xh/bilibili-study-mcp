@@ -53,6 +53,21 @@ def fail(code, message):
     raise StudyError(code, message)
 
 
+def _check_text_size(text, limit, label):
+    if not isinstance(text, str):
+        fail("invalid_input", f"{label}必须是文本")
+    if len(text) > limit:
+        fail("resource_limit", f"{label}超过大小限制")
+    total = 0
+    try:
+        for start in range(0, len(text), 8192):
+            total += len(text[start:start + 8192].encode("utf-8"))
+            if total > limit:
+                fail("resource_limit", f"{label}超过大小限制")
+    except UnicodeEncodeError:
+        fail("invalid_input", f"{label}文本编码无效")
+
+
 def parse_video(value: str, page: int | None = None) -> tuple[str, int]:
     if not isinstance(value, str) or len(value) > 500:
         fail("invalid_input", "无效的视频标识")
@@ -212,8 +227,7 @@ def search_segments(segments, query, context=1, max_results=20):
 
 
 def import_srt(text):
-    if not isinstance(text, str) or len(text.encode()) > MAX_BYTES:
-        fail("resource_limit", "字幕输入超限")
+    _check_text_size(text, MAX_BYTES, "字幕输入")
     text = text.lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "\n")
     pattern = re.compile(r"(\d{1,4}:\d{2}:\d{2}[,.]\d{3})\s+-->\s+(\d{1,4}:\d{2}:\d{2}[,.]\d{3})(?:\s+.*)?")
     def seconds(s):
@@ -255,13 +269,7 @@ def _vtt_seconds(value):
 
 def import_vtt(text):
     """Parse a bounded WebVTT document with optional cue identifiers/settings."""
-    if not isinstance(text, str):
-        fail("invalid_input", "字幕输入必须是文本")
-    try:
-        if len(text.encode("utf-8")) > MAX_BYTES:
-            fail("resource_limit", "字幕输入超限")
-    except UnicodeEncodeError:
-        fail("invalid_input", "字幕文本编码无效")
+    _check_text_size(text, MAX_BYTES, "WebVTT 字幕")
     normalized = text.lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "\n")
     lines = normalized.split("\n")
     if not lines or not re.fullmatch(r"WEBVTT(?:[ \t].*)?", lines[0]):
@@ -326,6 +334,18 @@ def import_bilibili_json(text):
         payload = json.loads(text.lstrip("\ufeff"))
     except UnicodeEncodeError:
         fail("invalid_input", "字幕 JSON 文本编码无效")
+    except json.JSONDecodeError:
+        fail("invalid_input", "字幕 JSON 格式无效")
+    except RecursionError:
+        fail("resource_limit", "字幕 JSON 嵌套层级超限")
+    return normalize_body(payload)
+
+
+def import_bilibili_json(text):
+    """Parse a user-supplied Bilibili subtitle JSON document; performs no network access."""
+    _check_text_size(text, MAX_BYTES, "字幕 JSON")
+    try:
+        payload = json.loads(text.lstrip("\ufeff"))
     except json.JSONDecodeError:
         fail("invalid_input", "字幕 JSON 格式无效")
     except RecursionError:

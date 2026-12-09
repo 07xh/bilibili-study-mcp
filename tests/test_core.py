@@ -286,4 +286,20 @@ class TestCore(unittest.TestCase):
         self.assertEqual(result["total_segments"], 1)
         self.assertEqual(result["segments"][0]["start"], 1.0)
 
+
+    def test_import_native_json_counts_utf8_bytes_without_full_encoding(self):
+        value = "中" * ((4 * 1024 * 1024) // 3 + 1)
+        self.assertLess(len(value), 4 * 1024 * 1024)
+        with self.assertRaises(StudyError):
+            import_bilibili_json(value)
+
+    def test_boolean_timestamp_is_not_numeric(self):
+        for value in (True, False):
+            with self.subTest(value=value), self.assertRaises(StudyError):
+                normalize_body({"body": [{"from": value, "to": 2, "content": "字幕"}]})
+
+    def test_json_non_finite_timestamp_rejected(self):
+        with self.assertRaises(StudyError):
+            import_bilibili_json('{"body":[{"from":NaN,"to":2,"content":"字幕"}]}')
+
 if __name__=="__main__":unittest.main()
