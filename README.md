@@ -43,7 +43,15 @@ python -m pip install -e '.[mcp]'
 bilibili-study-mcp --transport stdio
 ```
 
-本机 Streamable HTTP 开发模式仅监听 127.0.0.1，必须设置至少 24 位随机 ASCII Bearer Token。PowerShell：设置 MCP_BEARER_TOKEN 和 BILIBILI_MCP_PORT 环境变量后运行 `bilibili-study-mcp --transport streamable-http`。默认端口 8765，endpoint 为 `http://127.0.0.1:8765/mcp`。**禁止直接公开该 HTTP 服务**；当前没有公网监听、远程多租户或生产部署支持。
+本机 Streamable HTTP 开发模式仅监听 127.0.0.1，必须设置至少 24 位随机 ASCII Bearer Token。PowerShell 示例（令牌请在本机生成，不要粘贴到聊天或提交到 Git）：
+
+```powershell
+$env:MCP_BEARER_TOKEN = "本机生成的随机令牌"
+$env:BILIBILI_MCP_PORT = "8765"
+bilibili-study-mcp --transport streamable-http
+```
+
+默认 endpoint 为 `http://127.0.0.1:8765/mcp`。**禁止直接公开该 HTTP 服务**；当前没有公网监听、远程多租户或生产部署支持。
 
 默认使用匿名允许访问的接口；如平台明确允许且本人已获授权，服务端可配置自己的 `BILIBILI_SESSDATA`（仅通过受保护的本地环境变量或站点密钥管理，不粘贴到聊天、代码或 GitHub）。`BILIBILI_ENABLE_PROTOBUF=1` 启用实验性新版元数据查询。HTTP 401/403/412/429 或相关业务拒绝状态均不自动重试或切换接口规避限制。JSON 请求目前使用 `/x/player/v2`，WBI 签名未实现。
 
