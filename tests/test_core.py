@@ -212,4 +212,29 @@ class TestCore(unittest.TestCase):
         self.assertNotIn("keys", result)
         self.assertNotIn("SESSDATA", str(result))
 
+
+    def test_expired_cache_entry_does_not_evict_fresh_entry(self):
+        import time
+        cache = TTLCache(max_entries=2, ttl_seconds=0.2)
+        cache.set("expiring", 1, ttl_seconds=0.02)
+        cache.set("fresh", 2, ttl_seconds=0.2)
+        self.assertEqual(cache.get("expiring"), 1)
+        time.sleep(0.03)
+        cache.set("new", 3)
+        self.assertIsNone(cache.get("expiring"))
+        self.assertEqual(cache.get("fresh"), 2)
+        self.assertEqual(cache.get("new"), 3)
+
+    def test_http_timeout_bounds(self):
+        with self.assertRaises(StudyError):
+            HttpClient(timeout=0.1)
+        with self.assertRaises(StudyError):
+            HttpClient(timeout=31)
+
+    def test_invalid_export_format_fails_before_network(self):
+        client = FakeClient()
+        with self.assertRaises(StudyError):
+            StudyService(client).export_video_subtitles(BV, output_format="txt")
+        self.assertEqual(client.calls, [])
+
 if __name__=="__main__":unittest.main()

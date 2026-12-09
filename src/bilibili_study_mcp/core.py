@@ -264,7 +264,7 @@ def import_vtt(text):
         fail("invalid_input", "字幕文本编码无效")
     normalized = text.lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "\n")
     lines = normalized.split("\n")
-    if not lines or not lines[0].startswith("WEBVTT"):
+    if not lines or not re.fullmatch(r"WEBVTT(?:[ \t].*)?", lines[0]):
         fail("invalid_input", "WebVTT 文件缺少 WEBVTT 文件头")
     try:
         header_end = next(i for i, line in enumerate(lines) if i > 0 and not line.strip())
