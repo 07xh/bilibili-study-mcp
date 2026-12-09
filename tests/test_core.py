@@ -230,6 +230,10 @@ class TestCore(unittest.TestCase):
             HttpClient(timeout=0.1)
         with self.assertRaises(StudyError):
             HttpClient(timeout=31)
+        with self.assertRaises(StudyError):
+            HttpClient(request_interval=0.1)
+        with self.assertRaises(StudyError):
+            HttpClient(request_interval=6)
 
     def test_invalid_export_format_fails_before_network(self):
         client = FakeClient()

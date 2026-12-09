@@ -1,6 +1,6 @@
 import json
 import unittest
-from unittest.mock import Mock
+from unittest.mock import MagicMock, Mock
 
 from bilibili_study_mcp.core import StudyError
 from bilibili_study_mcp.gemini import GeminiClient, API_URL
@@ -30,7 +30,7 @@ class TestGeminiOptIn(unittest.TestCase):
         response.read.return_value = json.dumps({
             "choices": [{"message": {"content": "核心知识点：测试摘要"}}]
         }).encode("utf-8")
-        client._opener = Mock()
+        client._opener = MagicMock()
         client._opener.open.return_value.__enter__.return_value = response
 
         result = client.summarize_subtitle_excerpt(

@@ -4,6 +4,9 @@ import json
 import ssl
 import http.client
 import hashlib
+import math
+import threading
+import time
 import urllib.error
 import urllib.request
 from urllib.parse import urlsplit, urlencode
@@ -32,13 +35,18 @@ def checked_url(url, hosts):
 
 
 class HttpClient:
-    def __init__(self, *, sessdata=None, timeout=10):
+    def __init__(self, *, sessdata=None, timeout=10, request_interval=0.8):
         if sessdata and (not isinstance(sessdata, str) or len(sessdata) > 4096 or any(c in sessdata for c in "\r\n;")):
             fail("invalid_config", "授权配置格式无效")
         if type(timeout) not in (int, float) or not 0.2 <= timeout <= 30:
             fail("invalid_config", "网络超时必须在0.2至30秒之间")
+        if type(request_interval) not in (int, float) or not math.isfinite(request_interval) or not 0.5 <= request_interval <= 5:
+            fail("invalid_config", "请求间隔必须在 0.5 至 5 秒之间")
         self._session = sessdata
         self._timeout = float(timeout)
+        self._request_interval = float(request_interval)
+        self._last_request = 0.0
+        self._pace_lock = threading.Lock()
         self._opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect(), urllib.request.HTTPSHandler(context=ssl.create_default_context()))
 
     @property
@@ -48,8 +56,16 @@ class HttpClient:
             return "anonymous"
         return hashlib.sha256(self._session.encode("utf-8")).hexdigest()
 
+    def _pace(self):
+        with self._pace_lock:
+            delay = self._request_interval - (time.monotonic() - self._last_request)
+            if delay > 0:
+                time.sleep(delay)
+            self._last_request = time.monotonic()
+
     def _read(self, url, *, api=False, binary=False):
         url = checked_url(url, {API} if api else CDN_HOSTS)
+        self._pace()
         headers = {"Accept": "application/octet-stream" if binary else "application/json", "User-Agent": "BilibiliStudyMCP/0.6", "Accept-Encoding": "identity"}
         if api and self._session:
             headers["Cookie"] = "SESSDATA=" + self._session

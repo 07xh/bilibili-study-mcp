@@ -6,7 +6,7 @@ import json
 import sys
 
 from .client import HttpClient
-from .core import StudyError
+from .core import StudyError, parse_video
 from .service import StudyService
 
 
@@ -16,8 +16,11 @@ def run_smoke(service: StudyService, video: str, page: int | None = None, segmen
     storyboard = service.get_video_storyboard(video, page)
     danmaku = service.get_video_danmaku(video, page, segment_index, max_items=50)
     comments = service.get_video_comments(video, video_page=page, page_size=5, cursor_next=0)
+    overall_status = "partial" if any(
+        result.get("status") != "ok" for result in (storyboard, danmaku, comments)
+    ) else "ok"
     return {
-        "status": "ok",
+        "status": overall_status,
         "network_policy": "anonymous_single_pass_no_retry_no_cookie",
         "video": {
             "bvid": info.get("bvid"),
@@ -60,6 +63,12 @@ def main() -> None:
     parser.add_argument("--page", type=int, default=None, help="Optional page number")
     parser.add_argument("--segment-index", type=int, default=1, help="One danmaku segment, 1-10")
     args = parser.parse_args()
+    if not 1 <= args.segment_index <= 10:
+        parser.error("--segment-index must be between 1 and 10")
+    try:
+        parse_video(args.video, args.page)
+    except StudyError as exc:
+        parser.error(str(exc))
 
     service = StudyService(HttpClient(sessdata=None))
     try:

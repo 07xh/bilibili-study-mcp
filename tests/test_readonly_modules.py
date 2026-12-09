@@ -252,7 +252,7 @@ class TestReadOnlyModules(unittest.TestCase):
         element = bytes_field(7, "x") + unknown * 255
         payload = bytes_field(1, element) * 2000
         with self.assertRaises(StudyError):
-            parse_danmaku_segment(payload)
+            parse_danmaku_segment(payload, max_items=2000)
 
 
 
