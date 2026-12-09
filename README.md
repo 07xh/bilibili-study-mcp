@@ -4,6 +4,10 @@
 
 ## v0.6.0 新增
 
+字幕轨道列表提供字符串 `track_id`。读取字幕、搜索和生成学习笔记时可以用它指定轨道；同时提供语言时，两项都必须匹配。分页继续使用 `next_offset`。
+
+现有私有 ChatGPT Site 使用独立的 Worker 构建。该站的字幕工具支持轨道选择和逐段分页，其部署与 Python 仓库的提交各自验证。
+
 - **关键帧接口修正**：显式传入 index=1 请求时间索引；按真实字段 img_x_len/img_y_len 解析网格列行数，img_x_size/img_y_size 解析单帧尺寸；校验索引与拼图容量。
 - **评论分页诊断**：缺失 cursor.is_end 时不再误报 has_more=false；保留兼容用的 cursor 对象和 cursor_next，异常评论 ID 会产生警告。
 - **弹幕解析总预算**：增加 Protobuf 总字段数上限，限制单次分段解码工作量。
