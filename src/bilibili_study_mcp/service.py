@@ -14,12 +14,14 @@ from .core import (
 )
 from .protobuf import parse_tracks
 from .danmaku import parse_danmaku_segment
+from .gemini import GeminiClient
 
 
 class StudyService:
-    def __init__(self, client, *, enable_protobuf=False):
+    def __init__(self, client, *, enable_protobuf=False, gemini_client=None):
         self.client = client
         self.enable_protobuf = enable_protobuf
+        self.gemini_client = gemini_client or GeminiClient()
         # Per-instance only: never share authenticated cache entries across users.
         self._metadata_cache = TTLCache(max_entries=128, ttl_seconds=60)
         self._track_cache = TTLCache(max_entries=128, ttl_seconds=20)
@@ -253,7 +255,10 @@ class StudyService:
 
     def get_video_storyboard(self, video, page=None):
         v, _ = self._metadata(video, page)
-        data = self.client.api_json("/x/player/videoshot", {"bvid": v.bvid, "cid": v.cid})
+        # index=1 is required to ask the web API for the timestamp array.
+        data = self.client.api_json(
+            "/x/player/videoshot", {"bvid": v.bvid, "cid": v.cid, "index": 1}
+        )
 
         interval = data.get("interval")
         if interval is not None and (
@@ -262,7 +267,7 @@ class StudyService:
         ):
             fail("upstream_format_error", "关键帧间隔数据异常")
 
-        raw_indexes = data.get("index", [])
+        raw_indexes = data.get("index") or []
         if not isinstance(raw_indexes, list) or len(raw_indexes) > 10000:
             fail("upstream_format_error", "关键帧时间索引结构或数量异常")
         timestamps = []
@@ -271,7 +276,7 @@ class StudyService:
                 fail("upstream_format_error", "关键帧时间戳异常")
             timestamps.append(float(value))
 
-        raw_images = data.get("image", [])
+        raw_images = data.get("image") or []
         if not isinstance(raw_images, list) or len(raw_images) > 100:
             fail("upstream_format_error", "关键帧拼图地址结构或数量异常")
         images = [self._storyboard_url(value) for value in raw_images]
@@ -284,21 +289,38 @@ class StudyService:
                 fail("upstream_format_error", "关键帧拼图尺寸数据异常")
             return value
 
+        columns = grid_value("img_x_len")
+        rows = grid_value("img_y_len")
+        cell_width = grid_value("img_x_size")
+        cell_height = grid_value("img_y_size")
+        warnings = []
+        if timestamps and not images:
+            warnings.append("上游返回时间索引但没有关键帧拼图地址")
+        elif images and not timestamps:
+            warnings.append("上游返回关键帧拼图但没有时间索引")
+        elif not timestamps and not images:
+            warnings.append("上游没有返回可用关键帧数据")
+        if timestamps and images and columns and rows:
+            capacity = columns * rows * len(images)
+            if len(timestamps) > capacity:
+                fail("upstream_format_error", "关键帧时间索引数量超过拼图容量")
+
         return {
-            "status": "ok",
+            "status": "partial" if warnings else "ok",
             "video": asdict(v),
             "page": v.page,
             "interval_seconds": float(interval) if interval is not None else None,
             "image_grid": {
-                "columns": grid_value("img_x"),
-                "rows": grid_value("img_y"),
-                "cell_width": grid_value("img_x_len"),
-                "cell_height": grid_value("img_y_len"),
+                "columns": columns,
+                "rows": rows,
+                "cell_width": cell_width,
+                "cell_height": cell_height,
             },
             "timestamps_seconds": timestamps,
             "contact_sheet_urls": images,
             "frame_count": len(timestamps),
             "contact_sheet_count": len(images),
+            "warnings": warnings,
         }
 
     def get_video_danmaku(self, video, page=None, segment_index=1, max_items=500):
@@ -374,6 +396,8 @@ class StudyService:
             elif isinstance(rpid, str) and rpid.isascii() and rpid.isdecimal() and len(rpid) <= 32:
                 pass
             else:
+                if rpid is not None:
+                    warnings.append("存在格式异常的评论 ID，已将该 ID 标记为空")
                 rpid = None
             comments.append({
                 "rpid": rpid,
@@ -393,10 +417,10 @@ class StudyService:
         is_end = cursor.get("is_end")
         if is_end is not None and type(is_end) is not bool:
             fail("upstream_format_error", "评论分页结束标记异常")
-        has_more = is_end is False
+        has_more = None if is_end is None else is_end is False
         next_cursor = None
-        if has_more:
-            raw_next = cursor.get("next")
+        raw_next = cursor.get("next")
+        if has_more is not False and raw_next is not None:
             try:
                 next_cursor = self._comment_integer(raw_next, "评论下一页游标")
             except StudyError:
@@ -405,6 +429,17 @@ class StudyService:
             if next_cursor is not None and next_cursor <= cursor_next:
                 warnings.append("上游下一页游标未前进，已停止继续分页")
                 next_cursor = None
+        if is_end is None:
+            warnings.append("上游未提供分页结束标记，has_more 状态未知")
+        if has_more is True and next_cursor is None:
+            warnings.append("上游声明还有下一页，但未提供可继续使用的游标")
+        raw_count = cursor.get("all_count")
+        all_count = None
+        if raw_count is not None:
+            try:
+                all_count = self._comment_integer(raw_count, "评论总数")
+            except StudyError:
+                warnings.append("上游评论总数字段格式异常")
         return {
             "status": "partial" if warnings else "ok",
             "video": asdict(v),
@@ -412,8 +447,23 @@ class StudyService:
             "comments": comments,
             "has_more": has_more,
             "cursor_next": next_cursor,
+            "cursor": {
+                "is_end": is_end,
+                "next": next_cursor,
+                "all_count": all_count,
+            },
             "warnings": warnings,
         }
+
+    def summarize_subtitle_excerpt_with_gemini(
+        self, subtitle_text, confirm_external_processing=False,
+        model="gemini-3.6-flash",
+    ):
+        return self.gemini_client.summarize_subtitle_excerpt(
+            subtitle_text,
+            confirm_external_processing=confirm_external_processing,
+            model=model,
+        )
 
     def cache_status(self):
         return {

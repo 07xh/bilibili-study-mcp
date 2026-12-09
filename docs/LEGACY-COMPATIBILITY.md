@@ -15,9 +15,9 @@
 | get_video_subtitle_tracks | video, page? | 同名，部分兼容 | 当前增加协议完整性和错误字段；顶层 video 对象不同于旧版 page 对象。 |
 | get_video_transcript | video, page?, language?, max_segments=1500 | 同名，部分兼容 | 当前默认 max_segments=100，增加 offset 与时间范围参数，并返回 track/protocol 诊断；旧版默认 1500、上限 5000。 |
 | search_transcript | video, query, page?, language?, max_results=30 | 同名，部分兼容 | 当前默认 max_results=20，增加 context，结果增加 track/protocol 诊断与时间定位字段。 |
-| get_video_storyboard | video, page? | 已恢复，部分兼容 | 按选中分P的 cid 读取关键帧拼图、尺寸和时间索引；图片地址只接受 HTTPS 的 *.hdslb.com，当前 video 元数据字段较旧版精简。 |
+| get_video_storyboard | video, page? | 已恢复，部分兼容 | 按选中分P的 cid 和 index=1 读取关键帧拼图、尺寸和时间索引；当前按真实字段映射列行数和单帧宽高，图片地址只接受 HTTPS 的 *.hdslb.com，video 元数据字段仍较旧版精简。 |
 | get_video_danmaku | video, page?, segment_index=1, max_items=500 | 已恢复，部分兼容 | 参数默认值与旧版一致；单次仅请求一个分段，保留 progress_ms，最多返回 2000 条，忽略发送者哈希并提供未知字段诊断。 |
-| get_video_comments | video, video_page?, page_size=20, cursor_next=0 | 已恢复，部分兼容 | 参数语义一致、每页最多 20 条；返回 cursor_next 而非旧版完整 cursor 对象，并对用户文本截断。仅公开只读。 |
+| get_video_comments | video, video_page?, page_size=20, cursor_next=0 | 已恢复，部分兼容 | 参数语义一致、每页最多 20 条；同时返回 cursor_next 和兼容用的规范化 cursor 对象，并对用户文本截断。仅公开只读。 |
 | export_video_notes | video, page?, language? | 同名，部分兼容 | 当前增加 offset/max_segments，返回包含 markdown 和元数据的对象；旧版直接返回 Markdown 文本。 |
 | search_videos | keyword, limit=10 | 暂缓 | 旧版依赖可选 yt-dlp 搜索适配器；当前项目未引入该依赖，也未核实可长期使用的公开搜索接口，不返回伪造结果。 |
 

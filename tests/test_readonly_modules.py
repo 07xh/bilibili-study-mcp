@@ -50,10 +50,10 @@ class FakeClient:
         self.binary = danmaku_element("第一条") + danmaku_element("第二条")
         self.storyboard = {
             "interval": 1.5,
-            "img_x": 10,
-            "img_y": 10,
-            "img_x_len": 160,
-            "img_y_len": 90,
+            "img_x_len": 10,
+            "img_y_len": 10,
+            "img_x_size": 160,
+            "img_y_size": 90,
             "index": [0, 1.5, 3],
             "image": ["//i0.hdslb.com/bfs/videoshot/sheet.jpg"],
         }
@@ -100,10 +100,13 @@ class TestReadOnlyModules(unittest.TestCase):
         self.assertEqual(result["video"]["cid"], 21)
         self.assertEqual(result["timestamps_seconds"], [0.0, 1.5, 3.0])
         self.assertEqual(result["image_grid"]["columns"], 10)
+        self.assertEqual(result["image_grid"]["rows"], 10)
+        self.assertEqual(result["image_grid"]["cell_width"], 160)
+        self.assertEqual(result["image_grid"]["cell_height"], 90)
         self.assertEqual(result["contact_sheet_urls"][0],
                          "https://i0.hdslb.com/bfs/videoshot/sheet.jpg")
         call = next(row for row in client.calls if row[1] == "/x/player/videoshot")
-        self.assertEqual(call[2]["cid"], 21)
+        self.assertEqual(call[2], {"bvid": BV, "cid": 21, "index": 1})
 
     def test_storyboard_rejects_external_image_host(self):
         client = FakeClient()
@@ -179,6 +182,7 @@ class TestReadOnlyModules(unittest.TestCase):
         self.assertEqual(result["comments"][0]["text"], "这段讲得很清楚")
         self.assertTrue(result["has_more"])
         self.assertEqual(result["cursor_next"], 123)
+        self.assertEqual(result["cursor"], {"is_end": False, "next": 123, "all_count": None})
         call = next(row for row in client.calls if row[1] == "/x/v2/reply/main")
         self.assertEqual(call[2], {"oid": 10, "type": 1, "ps": 10, "next": 77})
 
@@ -206,6 +210,50 @@ class TestReadOnlyModules(unittest.TestCase):
         result = StudyService(client).get_video_comments(BV)
         self.assertEqual(len(result["comments"][0]["text"]), 4000)
         self.assertTrue(result["comments"][0]["text_truncated"])
+
+
+    def test_storyboard_handles_null_arrays_as_partial(self):
+        client = FakeClient()
+        client.storyboard["index"] = None
+        client.storyboard["image"] = None
+        result = StudyService(client).get_video_storyboard(BV)
+        self.assertEqual(result["status"], "partial")
+        self.assertEqual(result["timestamps_seconds"], [])
+        self.assertEqual(result["contact_sheet_urls"], [])
+        self.assertTrue(result["warnings"])
+
+    def test_storyboard_rejects_timestamp_count_above_sprite_capacity(self):
+        client = FakeClient()
+        client.storyboard["index"] = list(range(101))
+        with self.assertRaises(StudyError):
+            StudyService(client).get_video_storyboard(BV)
+
+    def test_comments_missing_is_end_is_unknown_not_false(self):
+        client = FakeClient()
+        client.comments["cursor"] = {"next": 123, "all_count": 50}
+        result = StudyService(client).get_video_comments(BV, cursor_next=77)
+        self.assertIsNone(result["has_more"])
+        self.assertEqual(result["cursor_next"], 123)
+        self.assertEqual(result["cursor"]["all_count"], 50)
+        self.assertEqual(result["status"], "partial")
+        self.assertTrue(result["warnings"])
+
+    def test_comments_invalid_rpid_is_reported(self):
+        client = FakeClient()
+        client.comments["replies"][0]["rpid"] = "not-an-id"
+        result = StudyService(client).get_video_comments(BV)
+        self.assertIsNone(result["comments"][0]["rpid"])
+        self.assertEqual(result["status"], "partial")
+        self.assertTrue(any("评论 ID" in warning for warning in result["warnings"]))
+
+    def test_danmaku_parser_enforces_total_field_budget(self):
+        from bilibili_study_mcp.danmaku import parse_danmaku_segment
+        unknown = varint_field(11, 1)
+        element = bytes_field(7, "x") + unknown * 255
+        payload = bytes_field(1, element) * 2000
+        with self.assertRaises(StudyError):
+            parse_danmaku_segment(payload)
+
 
 
 if __name__ == "__main__":

@@ -5,6 +5,7 @@ from .core import MAX_BYTES, StudyError, fail
 
 MAX_ITEMS = 2000
 MAX_OUTER_ELEMENTS = 100_000
+MAX_TOTAL_FIELDS = 500_000
 MAX_FIELDS_PER_ELEMENT = 256
 MAX_TEXT_BYTES = 4096
 MAX_TEXT_CHARS = 2000
@@ -73,14 +74,17 @@ def _skip_value(data: bytes, offset: int, wire_type: int) -> int:
     return end
 
 
-def _element(data: bytes, unknown_fields: set[int]) -> DanmakuItem:
+def _element(data: bytes, unknown_fields: set[int], total_fields: list[int]) -> DanmakuItem:
     values = {}
     offset = 0
     field_count = 0
     while offset < len(data):
         field_count += 1
+        total_fields[0] += 1
         if field_count > MAX_FIELDS_PER_ELEMENT:
             fail("resource_limit", "单条弹幕 Protobuf 字段过多")
+        if total_fields[0] > MAX_TOTAL_FIELDS:
+            fail("resource_limit", "弹幕 Protobuf 总字段数量超限")
         tag, offset = _varint(data, offset)
         field_number, wire_type = tag >> 3, tag & 7
         if not 1 <= field_number <= MAX_FIELD_NUMBER:
@@ -132,6 +136,7 @@ def parse_danmaku_segment(data: bytes, max_items: int = 500):
     diagnostics = DanmakuDiagnostics(buffer_size=len(data), unknown_inner_fields=[])
     items = []
     unknown_inner = set()
+    total_fields = [0]
     offset = 0
 
     while offset < len(data):
@@ -148,7 +153,7 @@ def parse_danmaku_segment(data: bytes, max_items: int = 500):
             diagnostics.outer_elements += 1
             if diagnostics.outer_elements > MAX_OUTER_ELEMENTS:
                 fail("resource_limit", "弹幕 Protobuf 元素数量超限")
-            item = _element(data[offset:end], unknown_inner)
+            item = _element(data[offset:end], unknown_inner, total_fields)
             offset = end
             if item.text:
                 if len(items) == max_items:
@@ -157,6 +162,9 @@ def parse_danmaku_segment(data: bytes, max_items: int = 500):
                 items.append(item)
         else:
             diagnostics.unknown_outer_fields += 1
+            total_fields[0] += 1
+            if total_fields[0] > MAX_TOTAL_FIELDS:
+                fail("resource_limit", "弹幕 Protobuf 总字段数量超限")
             offset = _skip_value(data, offset, wire_type)
 
     diagnostics.unknown_inner_fields = sorted(unknown_inner)[:128]

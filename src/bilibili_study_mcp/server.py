@@ -81,6 +81,20 @@ def build_server(service, *, port=8765):
         return call(service.get_video_comments, video, video_page, page_size, cursor_next)
 
     @mcp.tool()
+    def summarize_subtitle_excerpt_with_gemini(
+        subtitle_text: str,
+        confirm_external_processing: bool = False,
+        model: str = "gemini-3.6-flash",
+    ) -> dict:
+        """可选学习摘要。仅处理用户明确传入的字幕摘录；会发送到 EveryInfra Gemini API，必须对本次外发取得明确授权。"""
+        return call(
+            service.summarize_subtitle_excerpt_with_gemini,
+            subtitle_text,
+            confirm_external_processing,
+            model,
+        )
+
+    @mcp.tool()
     def export_video_notes(
         video: str, page: int | None = None, language: str | None = None,
         offset: int = 0, max_segments: int = 100,

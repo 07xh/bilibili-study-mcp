@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.0
+- Correct the Bilibili storyboard request by explicitly asking for timestamp indexes and mapping the documented grid-count and frame-size fields.
+- Treat absent comment pagination end markers as unknown; retain a normalized legacy cursor object and warn on malformed reply IDs.
+- Add a global protobuf field budget to bound adversarial danmaku decoding work.
+- Add an opt-in anonymous one-pass live smoke command; it does not use cookies, retry, or print comment/danmaku text.
+- Add optional Gemini subtitle-excerpt summarization through EveryInfra. Each call requires explicit external-processing consent and only sends caller-supplied text.
+
+
 ## 0.5.0
 - Add a validated storyboard metadata reader with HTTPS HDSlb image-host allowlisting.
 - Add a bounded Bilibili danmaku Protobuf decoder with timestamp preservation, unknown-field diagnostics, response/item limits and sender-hash omission.
