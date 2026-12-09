@@ -9,7 +9,7 @@ class FakeService:
 
     def get_video_info(self, video):
         self.calls.append(("info", video))
-        return {"bvid": "BV1x341177NN", "aid": 10, "title": "模拟课程", "page_count": 2}
+        return {"status": "ok", "bvid": "BV1x341177NN", "aid": 10, "title": "模拟课程", "page_count": 2}
 
     def get_video_storyboard(self, video, page):
         self.calls.append(("storyboard", video, page))
