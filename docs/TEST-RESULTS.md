@@ -1,3 +1,22 @@
+# v0.3.0 测试结果
+
+GitHub Actions：commit `5690b74bff769cbb92fb094aca8237b85bdcf0a3`
+
+- Python 3.11：56 项测试通过。
+- Python 3.12：56 项测试通过。
+- Python 3.13：56 项测试通过。
+- MCP SDK：安装成功，FastMCP 服务构造通过。
+- MCP stdio 集成：客户端初始化握手、发现10项工具、调用 SRT 导入及原生 B站 JSON 导入均通过。
+- 新增边界覆盖：原生 JSON 的 UTF-8 分块大小统计、超限输入、非法编码代理项、深层嵌套、NaN/Infinity、布尔时间戳和关键词筛选。
+
+## 明确未验证
+
+- 未对真实 B站发起网络请求；未验证登录态、真实字幕轨道、真实 Protobuf 数据或线上 HTTP 412 是否改善。
+- 原生 JSON 导入只解析用户自行取得并提供的文件，不代表线上字幕抓取已恢复。
+- 未测试 Streamable HTTP 客户端握手、远程部署、多租户、并发/压力或旧 Site 的10项工具兼容验收。
+
+---
+
 # v0.2.0 测试结果
 
 GitHub Actions：commit `7c68d8578a3aa36c629772e91e3386e64da10e8b`
