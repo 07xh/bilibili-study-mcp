@@ -136,10 +136,10 @@ class StudyService:
             "all_supported_protocols_checked": all_checked,
         }
 
-    def _transcript(self, video, page, language):
+    def _transcript(self, video, page, language, track_id=None):
         v, _ = self._metadata(video, page)
         tracks, protocols, protocol_errors, all_checked = self._tracks(v)
-        track = choose_track(tracks, language)
+        track = choose_track(tracks, language, track_id)
         # Do not keep a signed subtitle URL in the cache key or in logs.
         url_digest = sha256(track.url.encode("utf-8")).hexdigest()
         cache_key = (getattr(self.client, "cache_scope", "anonymous"), v.bvid, v.cid, track.id, track.language, url_digest)
@@ -152,8 +152,8 @@ class StudyService:
         return v, track, body, warnings, protocols, protocol_errors, all_checked
 
     def get_video_transcript(self, video, page=None, language=None, max_segments=100,
-                             offset=0, start_seconds=None, end_seconds=None):
-        v, track, body, warnings, protocols, errors, all_checked = self._transcript(video, page, language)
+                             offset=0, start_seconds=None, end_seconds=None, track_id=None):
+        v, track, body, warnings, protocols, errors, all_checked = self._transcript(video, page, language, track_id)
         result = segment_page(body, offset, max_segments, start_seconds, end_seconds)
         return {
             "status": "partial" if errors else "ok", "video": asdict(v),
@@ -162,8 +162,8 @@ class StudyService:
             **result,
         }
 
-    def search_transcript(self, video, query, page=None, language=None, max_results=20, context=1):
-        v, track, body, warnings, protocols, errors, all_checked = self._transcript(video, page, language)
+    def search_transcript(self, video, query, page=None, language=None, max_results=20, context=1, track_id=None):
+        v, track, body, warnings, protocols, errors, all_checked = self._transcript(video, page, language, track_id)
         result = search_segments(body, query, context, max_results)
         for row in result["matches"]:
             row["timestamp_url"] = (
@@ -176,8 +176,8 @@ class StudyService:
             **result,
         }
 
-    def export_video_notes(self, video, page=None, language=None, offset=0, max_segments=100):
-        result = self.get_video_transcript(video, page, language, max_segments, offset)
+    def export_video_notes(self, video, page=None, language=None, offset=0, max_segments=100, track_id=None):
+        result = self.get_video_transcript(video, page, language, max_segments, offset, track_id=track_id)
         items = result.pop("segments")
         result["markdown"] = "\n".join(
             f"- [{s['start']:.3f}–{s['end']:.3f}s] {s['text']}" for s in items

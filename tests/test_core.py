@@ -103,6 +103,14 @@ class TestCore(unittest.TestCase):
     def test_transcript(self):
         r=StudyService(FakeClient(),enable_protobuf=True).get_video_transcript(URL,page=1,language="ai-zh",max_segments=2)
         self.assertEqual(r["video"]["cid"],20);self.assertEqual(r["next_offset"],2);self.assertEqual(r["track"]["kind"],"platform_ai")
+    def test_explicit_track_selection(self):
+        service = StudyService(FakeClient(), enable_protobuf=True)
+        report = service.get_video_subtitle_tracks(URL)
+        track = next(t for t in report["tracks"] if t["language"] == "ai-zh")
+        self.assertEqual(service.get_video_transcript(URL, track_id=track["track_id"])["track"], track)
+        with self.assertRaises(StudyError) as err:
+            service.get_video_transcript(URL, language="zh-Hans", track_id=track["track_id"])
+        self.assertEqual(err.exception.code, "track_unavailable")
     def test_search_timestamp_link(self):
         r=StudyService(FakeClient()).search_transcript(URL,"函数");self.assertEqual(r["total_matches"],2);self.assertIn("?p=2&t=1",r["matches"][0]["timestamp_url"])
     def test_notes(self):

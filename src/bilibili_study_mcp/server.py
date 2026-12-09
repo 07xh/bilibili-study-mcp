@@ -43,21 +43,21 @@ def build_server(service, *, port=8765):
     def get_video_transcript(
         video: str, page: int | None = None, language: str | None = None,
         max_segments: int = 100, offset: int = 0,
-        start_seconds: float | None = None, end_seconds: float | None = None,
+        start_seconds: float | None = None, end_seconds: float | None = None, track_id: str | None = None,
     ) -> dict:
         """分页读取有权访问的字幕片段，保留时间戳。"""
         return call(
             service.get_video_transcript, video, page, language, max_segments,
-            offset, start_seconds, end_seconds,
+            offset, start_seconds, end_seconds, track_id,
         )
 
     @mcp.tool()
     def search_transcript(
         video: str, query: str, page: int | None = None,
-        language: str | None = None, max_results: int = 20, context: int = 1,
+        language: str | None = None, max_results: int = 20, context: int = 1, track_id: str | None = None,
     ) -> dict:
         """关键词搜索、上下文与原视频时间定位。"""
-        return call(service.search_transcript, video, query, page, language, max_results, context)
+        return call(service.search_transcript, video, query, page, language, max_results, context, track_id)
 
     @mcp.tool()
     def get_video_storyboard(video: str, page: int | None = None) -> dict:
@@ -97,10 +97,10 @@ def build_server(service, *, port=8765):
     @mcp.tool()
     def export_video_notes(
         video: str, page: int | None = None, language: str | None = None,
-        offset: int = 0, max_segments: int = 100,
+        offset: int = 0, max_segments: int = 100, track_id: str | None = None,
     ) -> dict:
         """输出分页字幕片段供学习笔记整理，不自动生成全文。"""
-        return call(service.export_video_notes, video, page, language, offset, max_segments)
+        return call(service.export_video_notes, video, page, language, offset, max_segments, track_id)
 
     @mcp.tool()
     def export_video_subtitles(
