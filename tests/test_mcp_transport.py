@@ -1,14 +1,21 @@
 import asyncio
+import os
+import socket
+import subprocess
 import sys
 import unittest
+import urllib.error
+import urllib.request
 
 try:
     from mcp import ClientSession, StdioServerParameters
     from mcp.client.stdio import stdio_client
+    from mcp.client.streamable_http import streamablehttp_client
 except ImportError:  # MCP is an optional runtime extra.
     ClientSession = None
     StdioServerParameters = None
     stdio_client = None
+    streamablehttp_client = None
 
 
 @unittest.skipIf(ClientSession is None, "install the optional [mcp] extra to run transport tests")
@@ -63,6 +70,91 @@ class TestMCPStdioTransport(unittest.IsolatedAsyncioTestCase):
                 )
                 self.assertFalse(native.isError)
                 self.assertTrue(native.content)
+
+
+@unittest.skipIf(ClientSession is None or streamablehttp_client is None, "install the optional [mcp] extra to run transport tests")
+class TestMCPStreamableHTTPTransport(unittest.IsolatedAsyncioTestCase):
+    async def test_http_bearer_guard_initialize_list_tools_and_local_import(self):
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            port = sock.getsockname()[1]
+
+        token = "test-only-mcp-token-0123456789abcdef"
+        env = os.environ.copy()
+        env["BILIBILI_MCP_PORT"] = str(port)
+        env["MCP_BEARER_TOKEN"] = token
+        process = subprocess.Popen(
+            [
+                sys.executable, "-m", "bilibili_study_mcp.server",
+                "--transport", "streamable-http",
+            ],
+            env=env,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        url = f"http://127.0.0.1:{port}/mcp"
+
+        async def wait_for_server():
+            for _ in range(100):
+                if process.poll() is not None:
+                    self.fail(f"HTTP MCP server exited early: {process.returncode}")
+                try:
+                    reader, writer = await asyncio.open_connection("127.0.0.1", port)
+                    writer.close()
+                    await writer.wait_closed()
+                    return
+                except OSError:
+                    await asyncio.sleep(0.1)
+            self.fail("HTTP MCP server did not start within 10 seconds")
+
+        try:
+            await wait_for_server()
+
+            def unauthenticated_status():
+                try:
+                    with urllib.request.urlopen(url, timeout=3) as response:
+                        return response.status
+                except urllib.error.HTTPError as error:
+                    return error.code
+
+            status = await asyncio.to_thread(unauthenticated_status)
+            self.assertEqual(status, 401)
+
+            async with streamablehttp_client(
+                url,
+                headers={"Authorization": f"Bearer {token}"},
+                timeout=15,
+                sse_read_timeout=20,
+            ) as (read_stream, write_stream, _):
+                async with ClientSession(read_stream, write_stream) as session:
+                    await asyncio.wait_for(session.initialize(), timeout=15)
+                    listing = await asyncio.wait_for(session.list_tools(), timeout=15)
+                    names = {tool.name for tool in listing.tools}
+                    self.assertEqual(len(names), 10)
+                    self.assertIn("import_native_subtitle_json", names)
+
+                    result = await asyncio.wait_for(
+                        session.call_tool(
+                            "import_native_subtitle_json",
+                            {
+                                "subtitle_json": (
+                                    '{"body":[{"from":1.25,"to":2.5,"content":"HTTP 本地验收"}]}'
+                                ),
+                                "query": "HTTP",
+                            },
+                        ),
+                        timeout=15,
+                    )
+                    self.assertFalse(result.isError)
+                    self.assertTrue(result.content)
+        finally:
+            if process.poll() is None:
+                process.terminate()
+            try:
+                await asyncio.to_thread(process.wait, timeout=5)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                await asyncio.to_thread(process.wait, timeout=5)
 
 
 if __name__ == "__main__":

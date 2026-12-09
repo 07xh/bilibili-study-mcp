@@ -1,6 +1,11 @@
-# B站学习助手 · 独立 MCP 原型 v0.3.0
+# B站学习助手 · 独立 MCP 原型 v0.4.0
 
-独立 Python 项目，不覆盖现有私有 Site。仅在平台许可且用户有权访问的情况下读取字幕。当前仍是**离线模拟验证版**，并非已通过真实 B站端到端验收。默认不自动 ASR、不规避访问限制、不收集浏览器 Cookie。
+独立 Python 项目，不覆盖现有私有 Site。仅在平台许可且用户有权访问的情况下读取字幕。当前已完成本机 MCP stdio / Streamable HTTP 协议验收，但尚未通过真实 B站端到端验收。默认不自动 ASR、不规避访问限制、不收集浏览器 Cookie。
+
+## v0.4.0 新增
+
+- **Streamable HTTP 本机验收**：只监听 127.0.0.1，强制至少 24 位随机 Bearer Token；集成测试验证无令牌返回 401、授权客户端初始化、工具发现和本地字幕导入。
+- **旧版工具兼容性审计**：逐项核对原有 10 项工具，记录 4 项未移植、6 项同名但存在参数/响应差异；明确不作为旧 Site 的直接替换。
 
 ## v0.3.0 新增
 
@@ -38,7 +43,7 @@ python -m pip install -e '.[mcp]'
 bilibili-study-mcp --transport stdio
 ```
 
-本机 HTTP 开发模式：`bilibili-study-mcp --transport streamable-http`，默认监听 127.0.0.1:8765。**禁止直接公开该 HTTP 服务**，正式远程部署前必须增加身份认证、授权隔离、总请求时限、限流和审计。
+本机 Streamable HTTP 开发模式仅监听 127.0.0.1，必须设置至少 24 位随机 ASCII Bearer Token。PowerShell：设置 MCP_BEARER_TOKEN 和 BILIBILI_MCP_PORT 环境变量后运行 `bilibili-study-mcp --transport streamable-http`。默认端口 8765，endpoint 为 `http://127.0.0.1:8765/mcp`。**禁止直接公开该 HTTP 服务**；当前没有公网监听、远程多租户或生产部署支持。
 
 默认使用匿名允许访问的接口；如平台明确允许且本人已获授权，服务端可配置自己的 `BILIBILI_SESSDATA`（仅通过受保护的本地环境变量或站点密钥管理，不粘贴到聊天、代码或 GitHub）。`BILIBILI_ENABLE_PROTOBUF=1` 启用实验性新版元数据查询。HTTP 401/403/412/429 或相关业务拒绝状态均不自动重试或切换接口规避限制。JSON 请求目前使用 `/x/player/v2`，WBI 签名未实现。
 
@@ -57,13 +62,13 @@ bilibili-study-mcp --transport stdio
 | import_native_subtitle_json | 导入用户提供的 B站原生字幕 JSON |
 | get_subtitle_cache_status | 进程内缓存计数 |
 
-与旧 Site 同名的工具**不是已验证的原位替换**：返回结构和分页参数可能不同，旧版关键帧、弹幕、评论 3 项未移植。禁止把原有10项工具兼容性标为通过。字幕内容仅用于合法学习场景，不用于未经授权的批量转载。
+与旧 Site 同名的工具**不是已验证的原位替换**：返回结构和分页参数可能不同，旧版关键帧、弹幕、评论和视频搜索 4 项未移植。详细差异见 [旧版工具兼容性审计](docs/LEGACY-COMPATIBILITY.md)。禁止把原有10项工具兼容性标为通过。字幕内容仅用于合法学习场景，不用于未经授权的批量转载。
 
 ## 已知限制
 
 - 目前真实线上旧站遇 HTTP 412；本独立项目未向真实 B站发起网络请求，未验证登录态、真实字幕轨道或 Protobuf 协议兼容性。
-- MCP SDK 由 CI 安装；真实 stdio 集成测试已验证客户端初始化、10 项工具发现、SRT 与原生 JSON 本地导入。Streamable HTTP 客户端握手仍未验收。
-- 未实现短链接、合集、跨视频索引、持久化缓存、Gemini 集成、自动登录或正式远程鉴权。原生 JSON 导入仅处理用户提供的文件，不代表已解决线上 HTTP 412。
+- MCP SDK 由 CI 安装；stdio 与本机 Streamable HTTP 均有真实 MCP 客户端集成测试；HTTP 测试覆盖无令牌 401、Bearer 授权握手、10 项工具发现和原生 JSON 本地导入。
+- 未实现短链接、合集、跨视频索引、关键帧、弹幕、评论、视频搜索、持久化缓存、Gemini 集成、自动登录或正式远程鉴权。原生 JSON 导入仅处理用户提供的文件，不代表已解决线上 HTTP 412。
 - 完整性检查只能识别时间轴异常，不保证内容语义准确。缓存是单进程单实例设计，不适用于多租户部署；每个账号应使用独立服务实例；缓存键包含账号凭据的单向 SHA-256 命名空间，但切换凭据仍建议重启进程。平台访问被拒绝时，应使用其允许的授权方式或用户自行合法提供的字幕，不尝试绕过。
 
-详见 [开发路线](docs/ROADMAP.md)、[来源说明](docs/SOURCES.md) 、[测试记录](docs/TEST-RESULTS.md)和[安全边界](docs/SECURITY.md)。
+详见 [开发路线](docs/ROADMAP.md)、[旧版工具兼容性审计](docs/LEGACY-COMPATIBILITY.md)、[来源说明](docs/SOURCES.md)、[测试记录](docs/TEST-RESULTS.md)和[安全边界](docs/SECURITY.md)。

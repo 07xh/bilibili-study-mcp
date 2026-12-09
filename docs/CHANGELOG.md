@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.0
+- Add loopback-only Streamable HTTP mode protected by a minimum-length Bearer token.
+- Add an end-to-end local HTTP MCP integration test covering unauthenticated 401, authenticated initialize, tool discovery and local subtitle import.
+- Audit the previous ten-tool interface and document missing capabilities plus argument/response incompatibilities; do not claim drop-in replacement.
+- Keep the existing private Site untouched and do not deploy a remote service.
+
+
 ## 0.3.0
 - Add offline import for user-supplied native Bilibili subtitle JSON with size, timestamp and segment validation.
 - Count UTF-8 input bytes in bounded chunks before JSON parsing to avoid allocating a full encoded copy; catch excessive nesting and reject boolean/non-finite timestamps.
