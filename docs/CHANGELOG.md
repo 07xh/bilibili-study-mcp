@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.0
+- Add a validated storyboard metadata reader with HTTPS HDSlb image-host allowlisting.
+- Add a bounded Bilibili danmaku Protobuf decoder with timestamp preservation, unknown-field diagnostics, response/item limits and sender-hash omission.
+- Add public comment pagination with bounded page size, safe cursor progression and user-generated-text limits; no write operations.
+- Register three additional read-only MCP tools and extend stdio/HTTP discovery assertions from 10 to 13 tools.
+- Add offline fixtures for selected-page cid mapping, malformed Protobuf, storyboard URL validation and comment cursor behavior.
+
+
 ## 0.4.0
 - Add loopback-only Streamable HTTP mode protected by a minimum-length Bearer token.
 - Add an end-to-end local HTTP MCP integration test covering unauthenticated 401, authenticated initialize, tool discovery and local subtitle import.

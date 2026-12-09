@@ -36,6 +36,9 @@ class TestMCPStdioTransport(unittest.IsolatedAsyncioTestCase):
                     "get_video_subtitle_tracks",
                     "get_video_transcript",
                     "search_transcript",
+                    "get_video_storyboard",
+                    "get_video_danmaku",
+                    "get_video_comments",
                     "export_video_notes",
                     "export_video_subtitles",
                     "import_timestamped_subtitles",
@@ -130,8 +133,11 @@ class TestMCPStreamableHTTPTransport(unittest.IsolatedAsyncioTestCase):
                     await asyncio.wait_for(session.initialize(), timeout=15)
                     listing = await asyncio.wait_for(session.list_tools(), timeout=15)
                     names = {tool.name for tool in listing.tools}
-                    self.assertEqual(len(names), 10)
+                    self.assertEqual(len(names), 13)
                     self.assertIn("import_native_subtitle_json", names)
+                    self.assertIn("get_video_storyboard", names)
+                    self.assertIn("get_video_danmaku", names)
+                    self.assertIn("get_video_comments", names)
 
                     result = await asyncio.wait_for(
                         session.call_tool(

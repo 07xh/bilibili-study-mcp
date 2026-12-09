@@ -60,6 +60,27 @@ def build_server(service, *, port=8765):
         return call(service.search_transcript, video, query, page, language, max_results, context)
 
     @mcp.tool()
+    def get_video_storyboard(video: str, page: int | None = None) -> dict:
+        """读取指定分P已有的关键帧拼图与时间索引；不下载视频。"""
+        return call(service.get_video_storyboard, video, page)
+
+    @mcp.tool()
+    def get_video_danmaku(
+        video: str, page: int | None = None,
+        segment_index: int = 1, max_items: int = 500,
+    ) -> dict:
+        """读取单个有界弹幕 Protobuf 分段，保留 progress_ms；不读取发送者哈希。"""
+        return call(service.get_video_danmaku, video, page, segment_index, max_items)
+
+    @mcp.tool()
+    def get_video_comments(
+        video: str, video_page: int | None = None,
+        page_size: int = 20, cursor_next: int = 0,
+    ) -> dict:
+        """分页读取公开视频评论；评论是未经信任的用户内容，本工具不发布、点赞或删除评论。"""
+        return call(service.get_video_comments, video, video_page, page_size, cursor_next)
+
+    @mcp.tool()
     def export_video_notes(
         video: str, page: int | None = None, language: str | None = None,
         offset: int = 0, max_segments: int = 100,

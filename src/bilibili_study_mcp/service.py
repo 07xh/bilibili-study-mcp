@@ -4,6 +4,7 @@ from dataclasses import asdict
 from hashlib import sha256
 import json
 import math
+from urllib.parse import urlsplit
 
 from .cache import TTLCache
 from .core import (
@@ -12,6 +13,7 @@ from .core import (
     import_srt, import_vtt, import_bilibili_json, format_subtitles,
 )
 from .protobuf import parse_tracks
+from .danmaku import parse_danmaku_segment
 
 
 class StudyService:
@@ -227,6 +229,190 @@ class StudyService:
             "status": "ok", "source": "user_supplied_bilibili_subtitle_json",
             "segment_count": total, "warnings": warnings,
             **segment_page(body, offset, max_segments),
+        }
+
+    @staticmethod
+    def _storyboard_url(value):
+        if not isinstance(value, str) or not value or len(value) > 4096:
+            fail("upstream_format_error", "关键帧图片地址无效")
+        if value.startswith("//"):
+            value = "https:" + value
+        try:
+            parts = urlsplit(value)
+            host = (parts.hostname or "").lower()
+            allowed = host == "hdslb.com" or host.endswith(".hdslb.com")
+            if (
+                parts.scheme != "https" or not allowed
+                or parts.username is not None or parts.password is not None
+                or parts.port is not None or parts.fragment or "\\" in value
+            ):
+                fail("upstream_format_error", "关键帧图片地址不在允许的 B站 CDN 域名内")
+        except ValueError:
+            fail("upstream_format_error", "关键帧图片地址格式无效")
+        return value
+
+    def get_video_storyboard(self, video, page=None):
+        v, _ = self._metadata(video, page)
+        data = self.client.api_json("/x/player/videoshot", {"bvid": v.bvid, "cid": v.cid})
+
+        interval = data.get("interval")
+        if interval is not None and (
+            type(interval) not in (int, float) or not math.isfinite(interval)
+            or interval <= 0 or interval > 3600
+        ):
+            fail("upstream_format_error", "关键帧间隔数据异常")
+
+        raw_indexes = data.get("index", [])
+        if not isinstance(raw_indexes, list) or len(raw_indexes) > 10000:
+            fail("upstream_format_error", "关键帧时间索引结构或数量异常")
+        timestamps = []
+        for value in raw_indexes:
+            if type(value) not in (int, float) or not math.isfinite(value) or value < 0:
+                fail("upstream_format_error", "关键帧时间戳异常")
+            timestamps.append(float(value))
+
+        raw_images = data.get("image", [])
+        if not isinstance(raw_images, list) or len(raw_images) > 100:
+            fail("upstream_format_error", "关键帧拼图地址结构或数量异常")
+        images = [self._storyboard_url(value) for value in raw_images]
+
+        def grid_value(key):
+            value = data.get(key)
+            if value is None:
+                return None
+            if type(value) is not int or not 1 <= value <= 1000:
+                fail("upstream_format_error", "关键帧拼图尺寸数据异常")
+            return value
+
+        return {
+            "status": "ok",
+            "video": asdict(v),
+            "page": v.page,
+            "interval_seconds": float(interval) if interval is not None else None,
+            "image_grid": {
+                "columns": grid_value("img_x"),
+                "rows": grid_value("img_y"),
+                "cell_width": grid_value("img_x_len"),
+                "cell_height": grid_value("img_y_len"),
+            },
+            "timestamps_seconds": timestamps,
+            "contact_sheet_urls": images,
+            "frame_count": len(timestamps),
+            "contact_sheet_count": len(images),
+        }
+
+    def get_video_danmaku(self, video, page=None, segment_index=1, max_items=500):
+        if type(segment_index) is not int or not 1 <= segment_index <= 10:
+            fail("invalid_input", "segment_index 必须为 1 至 10 的整数")
+        if type(max_items) is not int or not 1 <= max_items <= 2000:
+            fail("invalid_input", "max_items 必须为 1 至 2000 的整数")
+        v, _ = self._metadata(video, page)
+        raw = self.client.api_binary(
+            "/x/v2/dm/web/seg.so",
+            {"type": 1, "oid": v.cid, "segment_index": segment_index},
+        )
+        items, diagnostics = parse_danmaku_segment(raw, max_items=max_items)
+        return {
+            "status": "partial" if diagnostics.truncated or diagnostics.warning else "ok",
+            "video": asdict(v),
+            "page": v.page,
+            "segment_index": segment_index,
+            "items": [item.public() for item in items],
+            "returned_items": len(items),
+            "truncated": diagnostics.truncated,
+            "diagnostics": diagnostics.public(),
+        }
+
+    @staticmethod
+    def _comment_integer(value, label, *, maximum=(2**63 - 1)):
+        if type(value) is int:
+            parsed = value
+        elif isinstance(value, str) and value.isascii() and value.isdecimal() and len(value) <= 19:
+            parsed = int(value)
+        else:
+            fail("upstream_format_error", f"{label}字段格式异常")
+        if not 0 <= parsed <= maximum:
+            fail("upstream_format_error", f"{label}字段超出范围")
+        return parsed
+
+    @staticmethod
+    def _comment_text(value, label, maximum):
+        if value is None:
+            return None, False
+        if not isinstance(value, str):
+            fail("upstream_format_error", f"{label}字段格式异常")
+        if len(value) > maximum:
+            return value[:maximum], True
+        return value, False
+
+    def get_video_comments(self, video, video_page=None, page_size=20, cursor_next=0):
+        if type(page_size) is not int or not 1 <= page_size <= 20:
+            fail("invalid_input", "page_size 必须为 1 至 20 的整数")
+        if type(cursor_next) is not int or not 0 <= cursor_next <= 2**63 - 1:
+            fail("invalid_input", "cursor_next 必须为非负整数")
+        v, _ = self._metadata(video, video_page)
+        data = self.client.api_json("/x/v2/reply/main", {
+            "oid": v.aid, "type": 1, "ps": page_size, "next": cursor_next,
+        })
+        raw_comments = data.get("replies") or []
+        if not isinstance(raw_comments, list) or len(raw_comments) > 100:
+            fail("upstream_format_error", "评论列表结构或数量异常")
+        warnings = []
+        comments = []
+        for item in raw_comments[:page_size]:
+            if not isinstance(item, dict):
+                fail("upstream_format_error", "评论条目结构异常")
+            member = item.get("member") or {}
+            content = item.get("content") or {}
+            if not isinstance(member, dict) or not isinstance(content, dict):
+                fail("upstream_format_error", "评论用户或正文结构异常")
+            user, user_truncated = self._comment_text(member.get("uname"), "评论用户名", 128)
+            message, text_truncated = self._comment_text(content.get("message"), "评论正文", 4000)
+            rpid = item.get("rpid")
+            if type(rpid) is int and rpid >= 0:
+                rpid = str(rpid)
+            elif isinstance(rpid, str) and rpid.isascii() and rpid.isdecimal() and len(rpid) <= 32:
+                pass
+            else:
+                rpid = None
+            comments.append({
+                "rpid": rpid,
+                "user": user,
+                "text": message,
+                "like": self._comment_integer(item.get("like", 0), "评论点赞数"),
+                "ctime": self._comment_integer(item.get("ctime", 0), "评论时间"),
+                "replies": self._comment_integer(item.get("rcount", 0), "评论回复数"),
+                "text_truncated": text_truncated,
+                "user_truncated": user_truncated,
+            })
+        if len(raw_comments) > page_size:
+            warnings.append("上游返回评论数超过请求页大小，已截取")
+        cursor = data.get("cursor") or {}
+        if not isinstance(cursor, dict):
+            fail("upstream_format_error", "评论分页游标结构异常")
+        is_end = cursor.get("is_end")
+        if is_end is not None and type(is_end) is not bool:
+            fail("upstream_format_error", "评论分页结束标记异常")
+        has_more = is_end is False
+        next_cursor = None
+        if has_more:
+            raw_next = cursor.get("next")
+            try:
+                next_cursor = self._comment_integer(raw_next, "评论下一页游标")
+            except StudyError:
+                warnings.append("上游未提供有效的下一页游标")
+                next_cursor = None
+            if next_cursor is not None and next_cursor <= cursor_next:
+                warnings.append("上游下一页游标未前进，已停止继续分页")
+                next_cursor = None
+        return {
+            "status": "partial" if warnings else "ok",
+            "video": asdict(v),
+            "video_page": v.page,
+            "comments": comments,
+            "has_more": has_more,
+            "cursor_next": next_cursor,
+            "warnings": warnings,
         }
 
     def cache_status(self):
