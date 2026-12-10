@@ -25,6 +25,50 @@ def build_server(service, *, port=8765):
             return {"status": "internal_error", "message": "内部错误；详细异常未对外暴露"}
 
     @mcp.tool()
+    def start_bilibili_qr_login():
+        """生成一次性 B站扫码登录二维码；凭据只保存在当前 MCP 进程内存。"""
+        result = call(service.start_bilibili_qr_login)
+        if not isinstance(result, dict) or result.get("status") != "qr_ready":
+            return result
+        from mcp.server.fastmcp.utilities.types import Image
+        import json
+        png = result.pop("qr_png")
+        return [Image(data=png, format="png"), json.dumps(result, ensure_ascii=False)]
+
+    @mcp.tool()
+    def poll_bilibili_qr_login() -> dict:
+        """查询当前扫码登录状态；成功后只返回账号身份，不返回 Cookie。"""
+        return call(service.poll_bilibili_qr_login)
+
+    @mcp.tool()
+    def get_bilibili_account() -> dict:
+        """读取当前已授权的 B站账号身份；不返回登录凭据。"""
+        return call(service.get_bilibili_account)
+
+    @mcp.tool()
+    def logout_bilibili_account() -> dict:
+        """清除当前 MCP 进程内存中的 B站登录态。"""
+        return call(service.logout_bilibili_account)
+
+    @mcp.tool()
+    def list_bilibili_favorite_folders() -> dict:
+        """只读列出当前账号自己创建的收藏夹，包括私密收藏夹。"""
+        return call(service.list_bilibili_favorite_folders)
+
+    @mcp.tool()
+    def list_bilibili_favorite_videos(
+        media_id: int, page: int = 1, page_size: int = 20,
+        keyword: str | None = None, order: str = "mtime",
+    ) -> dict:
+        """只读分页读取当前账号自己创建的收藏夹视频；不修改收藏。"""
+        return call(service.list_bilibili_favorite_videos, media_id, page, page_size, keyword, order)
+
+    @mcp.tool()
+    def list_bilibili_liked_videos() -> dict:
+        """只读读取当前账号最近点赞的视频；B站接口通常只返回最近 20 条。"""
+        return call(service.list_bilibili_liked_videos)
+
+    @mcp.tool()
     def get_video_info(video: str) -> dict:
         """读取可访问的 B站视频基本信息。"""
         return call(service.get_video_info, video)

@@ -45,6 +45,13 @@ class TestMCPStdioTransport(unittest.IsolatedAsyncioTestCase):
                     "import_timestamped_subtitles",
                     "import_native_subtitle_json",
                     "get_subtitle_cache_status",
+                    "start_bilibili_qr_login",
+                    "poll_bilibili_qr_login",
+                    "get_bilibili_account",
+                    "logout_bilibili_account",
+                    "list_bilibili_favorite_folders",
+                    "list_bilibili_favorite_videos",
+                    "list_bilibili_liked_videos",
                 }.issubset(names))
                 imported = await asyncio.wait_for(
                     session.call_tool(
@@ -134,8 +141,11 @@ class TestMCPStreamableHTTPTransport(unittest.IsolatedAsyncioTestCase):
                     await asyncio.wait_for(session.initialize(), timeout=15)
                     listing = await asyncio.wait_for(session.list_tools(), timeout=15)
                     names = {tool.name for tool in listing.tools}
-                    self.assertEqual(len(names), 14)
+                    self.assertEqual(len(names), 21)
                     self.assertIn("import_native_subtitle_json", names)
+                    self.assertIn("start_bilibili_qr_login", names)
+                    self.assertIn("list_bilibili_favorite_videos", names)
+                    self.assertIn("list_bilibili_liked_videos", names)
                     self.assertIn("get_video_storyboard", names)
                     self.assertIn("get_video_danmaku", names)
                     self.assertIn("get_video_comments", names)

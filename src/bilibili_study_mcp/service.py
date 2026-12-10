@@ -15,6 +15,7 @@ from .core import (
 from .protobuf import parse_tracks
 from .danmaku import parse_danmaku_segment
 from .gemini import GeminiClient
+from .account import AccountService
 
 
 class StudyService:
@@ -22,10 +23,34 @@ class StudyService:
         self.client = client
         self.enable_protobuf = enable_protobuf
         self.gemini_client = gemini_client or GeminiClient()
+        self.account = AccountService(client)
         # Per-instance only: never share authenticated cache entries across users.
         self._metadata_cache = TTLCache(max_entries=128, ttl_seconds=60)
         self._track_cache = TTLCache(max_entries=128, ttl_seconds=20)
         self._body_cache = TTLCache(max_entries=64, ttl_seconds=90)
+
+    def start_bilibili_qr_login(self):
+        return self.account.start_qr_login()
+
+    def poll_bilibili_qr_login(self):
+        return self.account.poll_qr_login()
+
+    def get_bilibili_account(self):
+        return self.account.get_account()
+
+    def logout_bilibili_account(self):
+        return self.account.logout()
+
+    def list_bilibili_favorite_folders(self):
+        return self.account.list_favorite_folders()
+
+    def list_bilibili_favorite_videos(self, media_id, page=1, page_size=20, keyword=None, order="mtime"):
+        return self.account.list_favorite_videos(
+            media_id, page=page, page_size=page_size, keyword=keyword, order=order
+        )
+
+    def list_bilibili_liked_videos(self):
+        return self.account.list_liked_videos()
 
     def _metadata(self, video, page=None):
         bvid, selected = parse_video(video, page)
