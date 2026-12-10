@@ -83,7 +83,7 @@ class HttpClient:
         hosts = allowed_hosts if allowed_hosts is not None else ({API} if api else CDN_HOSTS)
         url = checked_url(url, hosts)
         self._pace()
-        headers = {"Accept": "application/octet-stream" if binary else "application/json", "User-Agent": "BilibiliStudyMCP/0.7", "Accept-Encoding": "identity"}
+        headers = {"Accept": "application/octet-stream" if binary else "application/json", "User-Agent": "BilibiliStudyMCP/0.8", "Accept-Encoding": "identity"}
         if referer is not None:
             try:
                 parts = urlsplit(referer)
@@ -159,11 +159,15 @@ class HttpClient:
             fail("upstream_api_error", f"上游 API 错误（code {code}）")
         return (obj, headers) if return_headers else obj
 
-    def api_json(self, path, params, *, anonymous=False, referer=None):
+    def api_data(self, path, params, *, anonymous=False, referer=None):
         obj = self.api_payload(path, params, anonymous=anonymous, referer=referer)
-        if not isinstance(obj.get("data"), dict):
+        return obj.get("data")
+
+    def api_json(self, path, params, *, anonymous=False, referer=None):
+        data = self.api_data(path, params, anonymous=anonymous, referer=referer)
+        if not isinstance(data, dict):
             fail("upstream_format_error", "API 数据结构异常")
-        return obj["data"]
+        return data
 
     def api_binary(self, path, params):
         return self._read("https://"+API+path+"?"+urlencode(params), api=True, binary=True)

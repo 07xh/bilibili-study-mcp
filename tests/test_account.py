@@ -20,7 +20,7 @@ class FakeClient:
         self.qr_poll = None
         self.folders = {"count": 2, "list": [
             {"id": 1001, "mid": 123456, "title": "默认收藏夹", "media_count": 3, "attr": 0},
-            {"id": 1002, "mid": 123456, "title": "Python 学习", "media_count": 25, "attr": 22},
+            {"id": 1002, "mid": 123456, "title": "Python 学习", "media_count": 25, "attr": 23},
         ]}
         self.favorite_page = {
             "info": {"mid": 123456, "media_count": 25, "title": "Python 学习"},
@@ -51,9 +51,8 @@ class FakeClient:
                 "qrcode_key": "a"*32,
             }}
         if path.endswith("/poll"):
-            if self.qr_poll is None:
-                return {"code": 0, "data": {"code": 86101}}
-            return self.qr_poll
+            payload = self.qr_poll or {"code": 0, "data": {"code": 86101}}
+            return (payload, FakeHeaders()) if kwargs.get("return_headers") else payload
         raise AssertionError(path)
 
     def api_json(self, path, params, **kwargs):
@@ -64,6 +63,12 @@ class FakeClient:
             return self.folders
         if path == "/x/v3/fav/resource/list":
             return self.favorite_page
+        if path == "/x/space/like/video":
+            return self.liked
+        raise AssertionError(path)
+
+    def api_data(self, path, params, **kwargs):
+        self.calls.append(("data", path, params, kwargs))
         if path == "/x/space/like/video":
             return self.liked
         raise AssertionError(path)
@@ -107,7 +112,7 @@ class TestAccountService(unittest.TestCase):
             result = self.service.poll_qr_login()
         self.assertEqual(result["status"], "authenticated")
         self.assertEqual(result["account"]["mid"], 123456)
-        self.assertNotIn("SESSDATA", str(result))
+        self.assertNotIn("private-session", str(result))
         self.assertEqual(self.client._session, "private-session")
 
     def test_login_rejects_uid_mismatch_and_clears_cookie(self):
@@ -164,6 +169,12 @@ class TestAccountService(unittest.TestCase):
         self.assertEqual(result["returned_count"], 1)
         self.assertFalse(result["history_complete"])
         self.assertEqual(result["documented_recent_limit"], 20)
+
+    def test_liked_videos_accept_array_response_shape(self):
+        self.client.set_session("test-session")
+        self.client.liked = [{"bvid": "BV1x341177NN", "title": "直接数组响应"}]
+        result = self.service.list_liked_videos()
+        self.assertEqual(result["videos"][0]["title"], "直接数组响应")
 
     def test_logout_clears_session_and_profile(self):
         self.client.set_session("test-session")

@@ -162,7 +162,7 @@ class AccountService:
             "status": "authenticated",
             "account": profile,
             "credential_storage": "memory_only",
-            "message": "登录成功。SESSDATA 仅保存在当前 MCP 进程内存中。",
+            "message": "登录成功。登录凭据仅保存在当前 MCP 进程内存中。",
         }
 
     def logout(self):
@@ -281,7 +281,7 @@ class AccountService:
 
     def list_liked_videos(self):
         profile = self._profile_data()
-        data = self.client.api_json(
+        data = self.client.api_data(
             "/x/space/like/video", {"vmid": profile["mid"]},
             referer=f"https://space.bilibili.com/{profile['mid']}/",
         )
