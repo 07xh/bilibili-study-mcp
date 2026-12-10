@@ -14,6 +14,8 @@ from urllib.parse import urlsplit, urlencode
 from .core import MAX_BYTES, fail
 
 API = "api.bilibili.com"
+PASSPORT = "passport.bilibili.com"
+API_HOSTS = frozenset({API, PASSPORT})
 CDN_HOSTS = frozenset({"aisubtitle.hdslb.com", "subtitle.bilibili.com"})
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -51,6 +53,18 @@ class HttpClient:
         self._opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect(), urllib.request.HTTPSHandler(context=ssl.create_default_context()))
 
     @property
+    def is_authenticated(self):
+        return bool(self._session)
+
+    def set_session(self, sessdata):
+        if not isinstance(sessdata, str) or not 1 <= len(sessdata) <= 4096 or any(c in sessdata for c in "\r\n;"):
+            fail("invalid_config", "B站登录凭据格式无效")
+        self._session = sessdata
+
+    def clear_session(self):
+        self._session = None
+
+    @property
     def cache_scope(self):
         """Opaque account namespace; never expose or persist the credential itself."""
         if not self._session:
@@ -64,24 +78,33 @@ class HttpClient:
                 time.sleep(delay)
             self._last_request = time.monotonic()
 
-    def _read(self, url, *, api=False, binary=False, anonymous=False, referer=None):
-        url = checked_url(url, {API} if api else CDN_HOSTS)
+    def _read(self, url, *, api=False, binary=False, anonymous=False, referer=None,
+              allowed_hosts=None, return_headers=False):
+        hosts = allowed_hosts if allowed_hosts is not None else ({API} if api else CDN_HOSTS)
+        url = checked_url(url, hosts)
         self._pace()
-        headers = {"Accept": "application/octet-stream" if binary else "application/json", "User-Agent": "BilibiliStudyMCP/0.7", "Accept-Encoding": "identity"}
+        headers = {"Accept": "application/octet-stream" if binary else "application/json", "User-Agent": "BilibiliStudyMCP/0.8", "Accept-Encoding": "identity"}
         if referer is not None:
             try:
                 parts = urlsplit(referer)
+                valid_video = (
+                    parts.hostname == "www.bilibili.com"
+                    and re.fullmatch(r"/video/BV[A-Za-z0-9]{10}/?", parts.path)
+                )
+                valid_space = (
+                    parts.hostname == "space.bilibili.com"
+                    and re.fullmatch(r"/[0-9]{1,20}/?", parts.path)
+                )
                 if (
-                    parts.scheme != "https" or parts.hostname != "www.bilibili.com"
+                    parts.scheme != "https" or not (valid_video or valid_space)
                     or parts.username is not None or parts.password is not None
                     or parts.port is not None or parts.query or parts.fragment
-                    or not re.fullmatch(r"/video/BV[A-Za-z0-9]{10}/?", parts.path)
                 ):
                     fail("unsafe_referer", "B站请求 Referer 无效")
             except ValueError:
                 fail("unsafe_referer", "B站请求 Referer 无效")
             headers["Referer"] = referer
-            headers["Origin"] = "https://www.bilibili.com"
+            headers["Origin"] = "https://" + parts.hostname
         if api and self._session and not anonymous:
             headers["Cookie"] = "SESSDATA=" + self._session
         req = urllib.request.Request(url, headers=headers, method="GET")
@@ -95,7 +118,7 @@ class HttpClient:
                 data = response.read(MAX_BYTES+1)
                 if len(data) > MAX_BYTES:
                     fail("resource_limit", "上游响应超限")
-                return data
+                return (data, response.headers) if return_headers else data
         except urllib.error.HTTPError as e:
             if e.code in (401,403,412,429):
                 fail("access_restricted", f"上游拒绝或限制访问（HTTP {e.code}），不会自动重试或切换接口规避限制")
@@ -111,21 +134,40 @@ class HttpClient:
         except (ValueError, UnicodeError):
             fail("upstream_format_error", "上游 JSON 解析失败")
 
-    def api_json(self, path, params, *, anonymous=False, referer=None):
-        obj = self._json(self._read(
-            "https://"+API+path+"?"+urlencode(params),
+    def api_payload(self, path, params, *, host=API, anonymous=False,
+                    referer=None, return_headers=False):
+        if host not in API_HOSTS or not isinstance(path, str) or not path.startswith("/") or len(path) > 256:
+            fail("unsafe_url", "不受支持的 B站 API 地址")
+        result = self._read(
+            "https://" + host + path + "?" + urlencode(params),
             api=True, anonymous=anonymous, referer=referer,
-        ))
+            allowed_hosts={host}, return_headers=return_headers,
+        )
+        if return_headers:
+            raw, headers = result
+        else:
+            raw, headers = result, None
+        obj = self._json(raw)
         if not isinstance(obj, dict) or type(obj.get("code")) is not int:
             fail("upstream_format_error", "API 状态结构异常")
         code = obj["code"]
         if code != 0:
+            if code == 53013:
+                fail("privacy_restricted", "该账号的点赞列表受隐私设置限制")
             if code in (-101, -403, -412, -352, -509):
                 fail("access_restricted", f"上游授权或访问受限（code {code}）")
             fail("upstream_api_error", f"上游 API 错误（code {code}）")
-        if not isinstance(obj.get("data"), dict):
+        return (obj, headers) if return_headers else obj
+
+    def api_data(self, path, params, *, anonymous=False, referer=None):
+        obj = self.api_payload(path, params, anonymous=anonymous, referer=referer)
+        return obj.get("data")
+
+    def api_json(self, path, params, *, anonymous=False, referer=None):
+        data = self.api_data(path, params, anonymous=anonymous, referer=referer)
+        if not isinstance(data, dict):
             fail("upstream_format_error", "API 数据结构异常")
-        return obj["data"]
+        return data
 
     def api_binary(self, path, params):
         return self._read("https://"+API+path+"?"+urlencode(params), api=True, binary=True)
