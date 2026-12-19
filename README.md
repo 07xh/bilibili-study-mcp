@@ -1,113 +1,175 @@
-# B站学习助手 · 独立 MCP 原型 v0.6.0
+<div align="center">
 
-独立 Python 项目，不覆盖现有私有 Site。仅在平台许可且用户有权访问的情况下读取字幕。当前已完成本机 MCP stdio / Streamable HTTP 协议验收，但尚未通过真实 B站端到端验收。默认不自动 ASR、不规避访问限制、不收集浏览器 Cookie。
+# B站学习助手 · bilibili-study-mcp
 
-## v0.6.0 新增
+**只读 B 站学习辅助 MCP 服务端原型（v0.6.0）**
 
-- **关键帧接口修正**：显式传入 index=1 请求时间索引；按真实字段 img_x_len/img_y_len 解析网格列行数，img_x_size/img_y_size 解析单帧尺寸；校验索引与拼图容量。
-- **评论分页诊断**：缺失 cursor.is_end 时不再误报 has_more=false；保留兼容用的 cursor 对象和 cursor_next，异常评论 ID 会产生警告。
-- **弹幕解析总预算**：增加 Protobuf 总字段数上限，限制单次分段解码工作量。
-- **匿名真实接口验收命令**：新增 bilibili-study-smoke，由用户显式指定公开视频后，单次读取元数据、关键帧、一个弹幕分段和一页评论；不使用 Cookie、不重试、不输出评论/弹幕正文。
-- **Gemini 可选摘要**：新增 summarize_subtitle_excerpt_with_gemini，通过 EveryInfra OpenAI-compatible API 调用 Gemini；只处理用户明确传入的字幕摘录，必须逐次设置 confirm_external_processing=true，不会自动上传 MCP 获取的字幕。
+[![Core tests](https://github.com/07xh/bilibili-study-mcp/actions/workflows/test.yml/badge.svg)](https://github.com/07xh/bilibili-study-mcp/actions/workflows/test.yml)
+![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)
+![MCP](https://img.shields.io/badge/MCP-14%20Tools-0F766E)
 
-## v0.5.0 新增
+[项目简介](#项目简介) · [核心特性](#核心特性) · [MCP 工具列表](#mcp-工具列表14-项) · [快速开始](#快速开始) · [隐私与安全边界](#隐私与安全边界) · [相关文档](#相关文档)
 
-- **关键帧只读读取**：调用视频 shots 元数据接口，返回所选分P的时间索引、拼图尺寸和经域名校验的 B站 CDN 图片地址；不下载视频。
-- **弹幕 Protobuf 解码**：每次只读取一个分段，保留 `progress_ms` 毫秒时间戳；最多返回 2000 条，忽略并报告未知字段，不暴露发送者哈希。
-- **公开视频评论分页**：每页最多 20 条，提供下一页游标；评论文本截断保护，标记为未经信任的用户生成内容；没有发布、点赞或删除功能。
-- **旧版能力补齐**：原来缺失的关键帧、弹幕、评论三个只读工具已注册，工具总数从 10 项增加到 13 项。
+</div>
 
-- **Streamable HTTP 本机验收**：只监听 127.0.0.1，强制至少 24 位随机 Bearer Token；集成测试验证无令牌返回 401、授权客户端初始化、工具发现和本地字幕导入。
-- **旧版工具兼容性审计**：当时核对原有 10 项工具，发现 4 项未移植；v0.5.0 已补齐其中 3 项，最新状态见兼容性审计。
+---
 
-## v0.3.0 新增
+## 项目简介
 
-- **原生字幕 JSON 导入**：支持用户自行取得并提供的 B站字幕 JSON，解析 `body` 段落、毫秒时间戳和关键词；纯本地处理，不发起网络请求，输入上限 4MiB。
+`bilibili-study-mcp` 是一个独立的 Python MCP（Model Context Protocol）服务端原型，面向合法学习场景提供只读的 B 站视频信息、字幕、关键帧、弹幕与公开评论读取，以及本地字幕导入/导出能力。
 
-## v0.2.0 新增
+- **零外部核心依赖**：核心解析与服务逻辑仅依赖 Python 3.11+ 标准库，MCP 传输层通过可选依赖 `.[mcp]` 安装。
+- **严格只读与合规边界**：仅在平台许可且用户有权访问的前提下读取内容；默认不自动 ASR、不规避访问限制、不收集浏览器 Cookie。
+- **验收状态透明**：当前已完成本机 MCP `stdio` 与 `Streamable HTTP` 协议集成测试及离线单元测试，**尚未通过真实 B 站端到端线上验收**。
 
-- **短时进程内缓存**：视频元数据 60 秒、轨道 20 秒、字幕正文 90 秒；每个服务实例独立，默认最多 128/128/64 项；当前单实例单账号，不支持多租户。缓存状态工具只返回计数，不返回键、URL或账号信息。当前为单服务实例、单账号配置，不支持多租户；不要在同一进程中切换 SESSDATA，变更凭据后应重启服务并清空进程缓存。
-- **双协议部分成功**：JSON 轨道成功而可选 Protobuf 查询受限时，保留 JSON 结果并明确标记 `partial` 与协议错误；若没有可用 JSON 轨道，则返回真实错误，不伪装成无字幕。主元数据 JSON 被拒绝时不切换接口规避。
-- **SRT / WebVTT 双向处理**：支持用户提供 SRT、带 cue ID/设置及头部元数据的有限 WebVTT；新增 SRT、VTT 分页导出。
-- **语言优先级**：简体中文优先，其次繁体中文和英文；同语言下优先人工轨道，明确指定语言不存在时返回错误。
-- **额外边界检查**：拒绝零长度字幕段；限制网络超时范围；统一屏蔽未预期异常的内部细节。
+## 核心特性
 
-## 已有能力
+### 1. 视频元数据与字幕处理
+- **视频与分 P 识别**：支持 BV 号与完整 B 站 HTTPS 视频链接；显式 `page` 参数优先于 URL 中的 `p`，校验 `cid` 与实际分 P。
+- **双协议字幕轨道**：支持 JSON 字幕轨道解析与可选实验性 Protobuf 元数据解析（根据公开源码观察的字段形状独立实现）。JSON 成功而可选 Protobuf 受限时保留 JSON 结果并标记 `partial` 与协议错误；无可用 JSON 轨道时如实返回错误。
+- **语言与人工轨道优先**：默认简体中文优先，其次繁体中文与英文；同语言下优先人工轨道，明确指定不存在的语言时返回错误。
+- **精细检索与导出**：支持毫秒级时间戳、分页、时间范围筛选、关键词上下文定位，以及分页 Markdown 学习素材、SRT / WebVTT 导出。
+- **纯本地字幕导入**：支持导入用户自行提供的 SRT、有限 WebVTT（支持 cue ID/设置与头部元数据）及 B 站原生字幕 JSON（解析 `body` 段落、毫秒时间戳与关键词，不发起网络请求，输入上限 4 MiB）。
 
-- BV 号和完整 B站 HTTPS 视频链接；显式 page 优先于 URL 的 p；校验 cid 和实际分P。
-- JSON 字幕轨道解析；可选实验性 Protobuf 元数据解析（根据公开源码观察的字段形状独立实现）。
-- 毫秒级时间戳、分页、时间范围筛选、关键词上下文、视频时间定位。
-- HTTPS 精确域名白名单、禁止重定向、响应体限制、连接超时；下载字幕时不发送账号 Cookie；签名字幕 URL 不回传给模型。
-- SRT / 有限 WebVTT / 用户提供的 B站原生 JSON 导入、分页 Markdown 素材、SRT / VTT 导出；无自动转写。
+### 2. 只读扩展模块（v0.5.0 / v0.6.0）
+- **关键帧拼图（Storyboard）**：调用视频 `shots` 元数据接口（显式传入 `index=1`），按 `img_x_len`/`img_y_len` 与 `img_x_size`/`img_y_size` 解析网格与单帧尺寸，返回经域名校验的 B 站 CDN 图片地址，不下载视频。
+- **弹幕 Protobuf 解码**：单次仅读取一个分段，保留 `progress_ms` 毫秒时间戳，最多返回 2000 条；内置 Protobuf 总字段数解码预算，忽略并报告未知字段，不暴露发送者哈希。
+- **公开评论分页**：每页最多 20 条并返回下一页游标（保留兼容 `cursor` 对象与 `cursor_next`）；缺失 `cursor.is_end` 时不误报 `has_more=false`，对评论文本执行截断保护并标记为未受信任 UGC；无发布、点赞或删除功能。
 
-## 安装与测试
+### 3. 进程内缓存与可选外部摘要
+- **短时进程内缓存**：单实例独立内存缓存（视频元数据 60s / 128 项、轨道 20s / 128 项、字幕正文 90s / 64 项）；状态工具仅返回计数，不泄露键、URL 或账号信息。
+- **Gemini 可选摘要**：通过 EveryInfra OpenAI-compatible API 调用 `gemini-3.6-flash` 或 `gemini-flash-lite` 整理用户显式传入的字幕摘录；逐次强制确认 `confirm_external_processing=true`，绝不自动上传 MCP 获取的字幕。
+- **匿名真实接口冒烟命令**：提供 `bilibili-study-smoke`，由用户手动指定公开视频单次验证元数据、关键帧、弹幕分段与评论接口结构。
 
-需要 Python 3.11+。核心只依赖标准库：
+## MCP 工具列表（14 项）
+
+| 工具名称 | 功能说明 |
+|---|---|
+| `get_video_info` | 获取视频基本信息 |
+| `get_video_pages` | 获取视频分 P 列表（分页） |
+| `get_video_subtitle_tracks` | 获取字幕轨道列表及协议完整性状态 |
+| `get_video_transcript` | 分页获取字幕正文，支持时间范围筛选 |
+| `search_transcript` | 字幕关键词搜索、上下文提取与时间定位 |
+| `get_video_storyboard` | 获取关键帧拼图与时间索引 |
+| `get_video_danmaku` | 解码单个弹幕 Protobuf 分段 |
+| `get_video_comments` | 分页获取公开视频评论 |
+| `summarize_subtitle_excerpt_with_gemini` | 用户显式授权后调用 Gemini 整理字幕摘录 |
+| `export_video_notes` | 导出分段 Markdown 学习素材 |
+| `export_video_subtitles` | 分页导出 SRT / WebVTT 字幕 |
+| `import_timestamped_subtitles` | 本地导入 SRT / WebVTT 字幕 |
+| `import_native_subtitle_json` | 本地导入用户提供的 B 站原生字幕 JSON |
+| `get_subtitle_cache_status` | 查看进程内缓存计数 |
+
+> [!NOTE]
+> 与旧 Site 同名的工具**不是已验证的原位替换**：返回结构和分页参数可能存在差异，旧版视频搜索 `search_videos` 仍暂缓。详细差异请见 [旧版工具兼容性审计](docs/LEGACY-COMPATIBILITY.md)。
+
+## 技术架构与目录结构
+
+```mermaid
+flowchart LR
+    Client["MCP Client (stdio / Streamable HTTP)"] --> Server["server.py (MCP 路由与鉴权)"]
+    Server --> Service["service.py (业务编排与工具实现)"]
+    Service --> Core["core.py (解析 / 检索 / 导入导出)"]
+    Service --> Cache["cache.py (进程内短时缓存)"]
+    Service --> Decoders["protobuf.py / danmaku.py (有界解码)"]
+    Service --> Http["client.py (白名单 HTTPS / 禁重定向)"]
+    Service --> Gemini["gemini.py (显式授权外部摘要)"]
+```
+
+```text
+bilibili-study-mcp/
+├── src/bilibili_study_mcp/
+│   ├── server.py          # MCP 服务端入口（stdio / Streamable HTTP + Bearer 校验）
+│   ├── service.py         # 14 项只读工具的业务编排层
+│   ├── core.py            # URL/BV 解析、字幕语言选择、SRT/VTT/原生 JSON 导入导出
+│   ├── client.py          # 精确域名白名单 HTTPS 客户端（禁重定向、响应体与超时限制）
+│   ├── cache.py           # 单进程 TTL/容量受限缓存
+│   ├── protobuf.py        # 实验性字幕元数据 Protobuf 有界解码
+│   ├── danmaku.py         # 弹幕 Protobuf 分段有界解码
+│   ├── gemini.py          # EveryInfra Gemini 可选摘要客户端
+│   └── smoke.py           # bilibili-study-smoke 匿名真实接口验收命令
+├── tests/                 # 单元测试、只读模块 fixture 测试、MCP 传输集成测试、Gemini/Smoke 测试
+├── docs/                  # 路线图、安全边界、兼容性审计、测试记录与变更日志
+└── pyproject.toml         # 项目元数据与 CLI 入口定义
+```
+
+## 快速开始
+
+### 环境要求
+
+- Python `>= 3.11`
+
+### 安装与运行测试
+
+核心模块仅依赖标准库：
 
 ```sh
 python -m pip install -e .
 python -m unittest discover -s tests -v
 ```
 
-安装 MCP SDK：
+### 启动 MCP 服务
+
+安装 MCP SDK 可选依赖后，可通过 `stdio` 或本机 `Streamable HTTP` 启动：
 
 ```sh
 python -m pip install -e '.[mcp]'
+
+# 1. stdio 模式
 bilibili-study-mcp --transport stdio
 ```
 
-本机 Streamable HTTP 开发模式仅监听 127.0.0.1，必须设置至少 24 位随机 ASCII Bearer Token。PowerShell 示例（令牌请在本机生成，不要粘贴到聊天或提交到 Git）：
+本机 `Streamable HTTP` 开发模式**仅监听 `127.0.0.1`**，且强制要求设置至少 24 位随机 ASCII Bearer Token（PowerShell 示例，令牌请在本机生成，切勿粘贴到聊天或提交至 Git）：
 
 ```powershell
-$env:MCP_BEARER_TOKEN = "本机生成的随机令牌"
+$env:MCP_BEARER_TOKEN = "本机生成的至少24位随机ASCII令牌"
 $env:BILIBILI_MCP_PORT = "8765"
 bilibili-study-mcp --transport streamable-http
 ```
 
-默认 endpoint 为 `http://127.0.0.1:8765/mcp`。**禁止直接公开该 HTTP 服务**；当前没有公网监听、远程多租户或生产部署支持。
+默认端点为 `http://127.0.0.1:8765/mcp`。**禁止直接对外公开该 HTTP 服务**；本项目不支持公网监听、远程多租户或生产部署。
 
-默认使用匿名允许访问的接口；如平台明确允许且本人已获授权，服务端可配置自己的 `BILIBILI_SESSDATA`（仅通过受保护的本地环境变量或站点密钥管理，不粘贴到聊天、代码或 GitHub）。`BILIBILI_ENABLE_PROTOBUF=1` 启用实验性新版元数据查询。HTTP 401/403/412/429 或相关业务拒绝状态均不自动重试或切换接口规避限制。JSON 请求目前使用 `/x/player/v2`，WBI 签名未实现。
+### 环境变量说明
 
-## MCP 工具（14 项）
+| 环境变量 | 必填 | 说明 |
+|---|---|---|
+| `MCP_BEARER_TOKEN` | HTTP 模式必填 | 本机 Streamable HTTP 鉴权令牌，长度不少于 24 位随机 ASCII |
+| `BILIBILI_MCP_PORT` | 否 | Streamable HTTP 监听端口（示例：`8765`） |
+| `BILIBILI_SESSDATA` | 否 | 默认使用匿名接口；仅在平台允许且本人获授权时通过受保护的本机环境变量配置 |
+| `BILIBILI_ENABLE_PROTOBUF` | 否 | 设为 `1` 启用实验性新版 Protobuf 元数据查询 |
+| `EVERYINFRA_API_KEY` | Gemini 工具必填 | 调用 `summarize_subtitle_excerpt_with_gemini` 时所需的 EveryInfra API Key |
 
-| 名称 | 能力 |
-|---|---|
-| get_video_info | 视频基本信息 |
-| get_video_pages | 分P分页 |
-| get_video_subtitle_tracks | 轨道列表及协议完整性状态 |
-| get_video_transcript | 分页字幕、时间范围 |
-| search_transcript | 搜索、上下文、定位 |
-| get_video_storyboard | 关键帧拼图和时间索引 |
-| get_video_danmaku | 单个弹幕 Protobuf 分段 |
-| get_video_comments | 公开评论分页 |
-| summarize_subtitle_excerpt_with_gemini | 用户授权后调用 Gemini 整理字幕摘录 |
-| export_video_notes | 分段 Markdown 学习素材 |
-| export_video_subtitles | 分页导出 SRT / WebVTT |
-| import_timestamped_subtitles | 导入 SRT / WebVTT |
-| import_native_subtitle_json | 导入用户提供的 B站原生字幕 JSON |
-| get_subtitle_cache_status | 进程内缓存计数 |
+### 匿名真实接口冒烟验证（可选）
 
-与旧 Site 同名的工具**不是已验证的原位替换**：返回结构和分页参数可能不同，旧版视频搜索 `search_videos` 仍暂缓；其余三个缺失的只读模块已补齐。详细差异见 [旧版工具兼容性审计](docs/LEGACY-COMPATIBILITY.md)。禁止把原有10项工具兼容性标为通过。字幕内容仅用于合法学习场景，不用于未经授权的批量转载。
-
-## 匿名真实接口验收
-
-CI 不会访问 B 站。安装项目后，可由你自行选择一条公开视频运行：
+CI 不会主动访问 B 站。安装后可由用户自行指定一条公开视频执行单次匿名验收：
 
 ```sh
 bilibili-study-smoke --video BVxxxxxxxxxx --page 1 --segment-index 1
 ```
 
-该命令固定匿名模式，最多读取视频元数据、一个关键帧索引响应、一个弹幕分段和一页评论；不读取字幕、不下载视频、不使用 Cookie、不自动重试。遇到 401/403/412/429 或业务拒绝立即停止。报告只输出计数和结构，不输出评论、弹幕文本或关键帧 URL。评论仍使用旧版 /x/v2/reply/main 接口，公开资料已标记该接口弃用；本项目不自动切换到 WBI 签名端点，若上游拒绝则如实停止。
+该命令固定匿名模式，最多读取视频元数据、1 个关键帧索引响应、1 个弹幕分段与 1 页评论；不读取字幕、不下载视频、不使用 Cookie、不自动重试；遇到 HTTP 401/403/412/429 或业务拒绝立即停止，且仅输出计数与结构，不输出评论、弹幕正文或关键帧 URL。
 
-## Gemini 外部摘要（可选）
+### Gemini 外部摘要（可选）
 
-本地配置 EVERYINFRA_API_KEY 环境变量后，才可使用 Gemini 摘要工具。每次调用必须显式传入 confirm_external_processing=true；这会将本次传入的字幕摘录发送给 EveryInfra 的 Gemini API。未授权时工具会在网络请求前拒绝；不会自动抓取或上传视频字幕。支持 gemini-3.6-flash 与 gemini-flash-lite。API Key 只能放在本机环境变量或受保护的站点 Secret 中，不要放入聊天、源码、日志或 Git。
+配置 `EVERYINFRA_API_KEY` 后，调用 `summarize_subtitle_excerpt_with_gemini` 时每次均须显式传入 `confirm_external_processing=true`，方会将当次传入的字幕摘录发送至 EveryInfra Gemini API（支持 `gemini-3.6-flash` 与 `gemini-flash-lite`）。未显式确认前会在发起网络请求前拒绝。
 
-## 已知限制
+## 隐私与安全边界
 
-- 目前真实线上旧站遇 HTTP 412；本独立项目未向真实 B站发起网络请求，未验证登录态、真实字幕轨道或 Protobuf 协议兼容性。
-- MCP SDK 由 CI 安装；stdio 与本机 Streamable HTTP 均有真实 MCP 客户端集成测试；HTTP 测试覆盖无令牌 401、Bearer 授权握手、14 项工具发现和原生 JSON 本地导入；三个只读模块另有离线 fixture 单元测试。
-- 未实现短链接、合集、跨视频索引、视频搜索、持久化缓存、Gemini 集成、自动登录或正式远程鉴权。关键帧、弹幕和评论目前通过模拟响应完成离线验收；bilibili-study-smoke 提供匿名单次真实接口验收入口，但必须由用户在本机对公开视频显式运行，当前尚无真实线上验收结果。原生 JSON 导入仅处理用户提供的文件，不代表已解决线上 HTTP 412。
-- 完整性检查只能识别时间轴异常，不保证内容语义准确。缓存是单进程单实例设计，不适用于多租户部署；每个账号应使用独立服务实例；缓存键包含账号凭据的单向 SHA-256 命名空间，但切换凭据仍建议重启进程。平台访问被拒绝时，应使用其允许的授权方式或用户自行合法提供的字幕，不尝试绕过。
+- **网络与凭据安全**：强制 HTTPS 精确域名白名单、禁止重定向、限制响应体大小与连接超时；下载字幕正文时不发送账号 Cookie，签名字幕 URL 不回传给模型。
+- **不规避平台限制**：JSON 轨道请求使用 `/x/player/v2`（未实现 WBI 签名），评论使用 `/x/v2/reply/main`（公开资料已标记弃用）。遇到 HTTP 401/403/412/429 或业务拒绝时如实停止，不自动重试、不切换接口规避。
+- **单实例单账号模型**：进程内缓存为单实例单账号设计，不支持多租户。虽然缓存键包含凭据的单向 SHA-256 命名空间，但切勿在同一进程中切换 `BILIBILI_SESSDATA`；变更凭据后请重启服务。
+- **已知限制**：
+  - 真实线上旧站存在 HTTP 412，本项目尚未完成真实 B 站线上登录态、字幕轨道与 Protobuf 协议的端到端验收；原生 JSON 导入仅处理用户自备文件，不代表已解决线上 412。
+  - 尚未实现短链接、合集、跨视频索引、视频搜索、持久化缓存、自动登录与正式远程鉴权。
+  - 完整性检查仅识别时间轴异常，不保证内容语义准确；字幕内容仅限合法学习使用，不得用于未经授权的批量转载。
 
-详见 [开发路线](docs/ROADMAP.md)、[旧版工具兼容性审计](docs/LEGACY-COMPATIBILITY.md)、[来源说明](docs/SOURCES.md)、[测试记录](docs/TEST-RESULTS.md)和[安全边界](docs/SECURITY.md)。
+## 相关文档
+
+- [变更日志 (CHANGELOG)](docs/CHANGELOG.md)
+- [开发路线 (ROADMAP)](docs/ROADMAP.md)
+- [安全边界 (SECURITY)](docs/SECURITY.md)
+- [旧版工具兼容性审计 (LEGACY-COMPATIBILITY)](docs/LEGACY-COMPATIBILITY.md)
+- [Gemini 可选摘要说明 (GEMINI-OPT-IN)](docs/GEMINI-OPT-IN.md)
+- [真实接口验收说明 (REAL-API-VALIDATION)](docs/REAL-API-VALIDATION.md)
+- [测试记录 (TEST-RESULTS)](docs/TEST-RESULTS.md)
+- [来源说明 (SOURCES)](docs/SOURCES.md)
